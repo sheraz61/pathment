@@ -711,7 +711,7 @@ export function ClanReview({
     const meta = TASK_STATUS_META[t.status as keyof typeof TASK_STATUS_META] ?? TASK_STATUS_META.assigned;
     const showTimeline = t.status === 'revision_needed' || t.status === 'completed';
     const dueMs = t.dueDate ? new Date(t.dueDate).getTime() : null;
-    const overdue = dueMs != null && t.status !== 'completed' && dueMs < Date.now();
+    const overdue = dueMs != null && !['completed', 'cancelled'].includes(t.status) && dueMs < Date.now();
     const { note, rating } = reviewOf(t);
     const { submitted, reviewed } = showTimeline ? taskTimeline(t) : { submitted: null, reviewed: null };
     const points = t.points ?? t.pointsBase ?? t.roadmapTask?.pointsBase;

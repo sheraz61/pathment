@@ -16,7 +16,7 @@ import { submissionService } from '@/lib/services/submissionService';
 import { useConfirm } from '@/lib/context/ConfirmContext';
 import { ActiveFilters, FilterToggle, TypeChips, taskTypeOf, typeCounts, typeLabel } from '@/components/mentor/WorkFilters';
 
-type Filter = 'all' | 'review' | 'open' | 'done';
+type Filter = 'all' | 'review' | 'open' | 'done' | 'cancelled';
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Task = any;
 type Pending = { taskId: string; submissionId: string; title?: string; type?: string | null; isLate?: boolean; isExtensionRequest?: boolean };
@@ -67,7 +67,7 @@ export function TodayTimeline<P extends Pending>({
   onChanged?: () => unknown;
 }) {
   const [planOpen, setPlanOpen] = useState(false);
-  const [filter, setFilter] = useState<Filter>('all');
+  const [filterPick, setFilter] = useState<Filter>('all');
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   // What kind of work to show (interviews, quizzes ...), behind the filter icon.
   const [kindPick, setKind] = useState('all');
@@ -124,10 +124,18 @@ export function TodayTimeline<P extends Pending>({
   // A type whose last task just went away falls back to all, rather than show nothing.
   const kind = kindPick === 'all' || kinds.some((k) => k.type === kindPick) ? kindPick : 'all';
   const fits = (type: string | null | undefined) => kind === 'all' || (type || 'custom') === kind;
+  // Cancelled work is neither open nor finished. It stays reachable under its own
+  // filter, because it can be reassigned; with none left, that falls back to all.
+  const hasCancelled = useMemo(() => tasks.some((t) => t.status === 'cancelled'), [tasks]);
+  const filter: Filter = filterPick === 'cancelled' && !hasCancelled ? 'all' : filterPick;
   const narrowed = filter !== 'all' || kind !== 'all';
 
   const openTasks = useMemo(
-    () => tasks.filter((t) => t.status !== 'completed' && (kind === 'all' || taskTypeOf(t) === kind)),
+    () => tasks.filter((t) => t.status !== 'completed' && t.status !== 'cancelled' && (kind === 'all' || taskTypeOf(t) === kind)),
+    [tasks, kind],
+  );
+  const cancelledTasks = useMemo(
+    () => tasks.filter((t) => t.status === 'cancelled' && (kind === 'all' || taskTypeOf(t) === kind)),
     [tasks, kind],
   );
   const doneTasks = useMemo(
@@ -147,7 +155,7 @@ export function TodayTimeline<P extends Pending>({
   const hasPlan = !noPlan && slots.length > 0;
   const first_ = menteeName.split(' ')[0];
 
-  const counts = { all: null, review: shownPending.length, open: openTasks.length, done: doneTasks.length };
+  const counts = { all: null, review: shownPending.length, open: openTasks.length, done: doneTasks.length, cancelled: cancelledTasks.length };
 
   // ── Selecting several tasks at once ──────────────────────────────────────
   // Only open, mentor-given work can be picked: a submission waits for its
@@ -155,7 +163,7 @@ export function TodayTimeline<P extends Pending>({
   // tick boxes are always shown; the bulk actions appear once one is ticked.
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const selectable = useMemo(
-    () => (readOnly ? [] : openTasks.filter((t) => t.status !== 'cancelled' && !t.selfAssigned)),
+    () => (readOnly ? [] : openTasks.filter((t) => !t.selfAssigned)),
     [openTasks, readOnly],
   );
   const selectableIds = useMemo(() => new Set(selectable.map((t) => t.id)), [selectable]);
@@ -180,8 +188,8 @@ export function TodayTimeline<P extends Pending>({
   const clearPicked = () => setPicked(new Set());
   const sectionRef = useRef<HTMLElement>(null);
   // A row that cannot be picked keeps the tick box's space, so the list lines
-  // up, except under Completed, where nothing can be picked.
-  const unpickable = (key: string, row: ReactNode, className?: string) => (everything > 0 && filter !== 'done'
+  // up, except under Completed and Cancelled, where nothing can be picked.
+  const unpickable = (key: string, row: ReactNode, className?: string) => (everything > 0 && filter !== 'done' && filter !== 'cancelled'
     ? <div key={key} className={`flex items-center gap-2 ${className ?? ''}`}><span className="h-4 w-4 shrink-0" aria-hidden /><div className="min-w-0 flex-1">{row}</div></div>
     : <div key={key} className={className}>{row}</div>);
 
@@ -222,9 +230,10 @@ export function TodayTimeline<P extends Pending>({
     const p = pendingByTask.get(item.id);
     const t = byId.get(item.id);
     if (!fits(p ? p.type : t ? taskTypeOf(t) : item.kind === 'personal' ? 'personal' : item.type)) return null;
-    if (p) return filter === 'open' || filter === 'done' ? null : pendingRow(p, index, item.id);
+    if (p) return filter !== 'all' && filter !== 'review' ? null : pendingRow(p, index, item.id);
     if (filter === 'review') return null;
     const done = item.status === 'completed';
+    if (t?.status === 'cancelled') return null; // listed under Cancelled
     if (filter === 'open' && done) return null;
     if (filter === 'done' && !done) return null;
     if (t) return taskRow(t, done ? 'opacity-70' : undefined);
@@ -294,6 +303,7 @@ export function TodayTimeline<P extends Pending>({
               { key: 'review', label: 'To review' },
               { key: 'open', label: 'Open' },
               { key: 'done', label: 'Completed' },
+              ...(hasCancelled ? [{ key: 'cancelled', label: 'Cancelled' }] : []),
             ] as { key: Filter; label: string }[]).map((f) => {
               const active = filter === f.key;
               const n = counts[f.key];
@@ -338,6 +348,10 @@ export function TodayTimeline<P extends Pending>({
             doneTasks.length
               ? <div className="space-y-1.5">{doneTasks.map((t) => taskRow(t, 'opacity-80'))}</div>
               : <Empty>{kind === 'all' ? 'Nothing finished in this clan yet.' : `No finished ${typeLabel(kind).toLowerCase()} yet.`}</Empty>
+          ) : filter === 'cancelled' ? (
+            cancelledTasks.length
+              ? <div className="space-y-1.5">{cancelledTasks.map((t) => taskRow(t, 'opacity-80'))}</div>
+              : <Empty>No cancelled {typeLabel(kind).toLowerCase()}.</Empty>
           ) : (
             <>
               {/* Waiting for review and not tied to a block: first, it is the job. */}

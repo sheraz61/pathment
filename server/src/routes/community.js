@@ -25,6 +25,7 @@ router.post('/upload', upload.arraySafe('files', 4), communityController.uploadA
 
 // Posts
 router.post('/posts', communityController.createPost);
+router.get('/posts/:id', communityController.getPost);
 router.patch('/posts/:id', communityController.updatePost);
 router.delete('/posts/:id', communityController.deletePost);
 router.post('/posts/:id/pin', communityController.pinPost);

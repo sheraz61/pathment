@@ -1164,6 +1164,7 @@ class LinearRoadmapService {
           actionLabel: 'Open mentee',
           relatedEntityType: 'roadmap_advance',
           relatedEntityId: menteeId,
+          clanId: prevAssignment.clanId || null,
         },
       });
     } catch (e) { console.warn('[roadmap-advance notify]', e.message); }

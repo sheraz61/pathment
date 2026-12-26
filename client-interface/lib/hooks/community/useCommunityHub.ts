@@ -83,7 +83,11 @@ const NO_MEMBERS: CommunityMember[] = [];
 /** One page of the member list. A programme space can hold a thousand people. */
 const MEMBER_PAGE = 24;
 
-export function useCommunityHub() {
+/**
+ * @param postId a post a notification pointed at. Its space opens with it, and
+ * it is read by id because the feed holds only the newest page.
+ */
+export function useCommunityHub(postId: string | null = null) {
   const [spaceOverride, setActiveKey] = useState<string | null>(null);
   const [lbPeriod, setLbPeriod] = useState<'week' | 'all'>('all');
   const [typeFilter, setTypeFilter] = useState<PostType | null>(null);
@@ -99,6 +103,15 @@ export function useCommunityHub() {
     errorMessage: 'Failed to load your community spaces',
   });
 
+  const linkedQuery = useApiQuery<CommunityPost | null>({
+    queryKey: qk.community.post(postId ?? ''),
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    queryFn: async () => ((await communityApi.post(postId!)) as any)?.data?.post ?? null,
+    enabled: !!postId,
+    errorMessage: 'That post is no longer here',
+  });
+  const linkedPost = postId ? linkedQuery.data ?? null : null;
+
   const spaces = spacesQuery.data ?? NO_SPACES;
   const loadingSpaces = spacesQuery.loading;
 
@@ -107,11 +120,14 @@ export function useCommunityHub() {
   const { activeClanId } = useClan();
   const activeKey = useMemo(() => {
     if (spaceOverride && spaces.some((s) => s.key === spaceOverride)) return spaceOverride;
+    const linkedSpace = linkedPost
+      && spaces.find((s) => s.type === linkedPost.scopeType && (s.id ?? null) === linkedPost.scopeId);
+    if (linkedSpace) return linkedSpace.key;
     const clanKey = `clan:${activeClanId}`;
     if (activeClanId !== ALL_CLANS && spaces.some((s) => s.key === clanKey)) return clanKey;
     // Clan-first, else the first space we have.
     return spaces.find((s) => s.type === 'clan')?.key || spaces[0]?.key || null;
-  }, [spaceOverride, spaces, activeClanId]);
+  }, [spaceOverride, spaces, activeClanId, linkedPost]);
 
   const active = useMemo(() => spaces.find((s) => s.key === activeKey) || null, [spaces, activeKey]);
   const scope = { type: active?.type ?? '', id: active?.id ?? '' };
@@ -184,7 +200,12 @@ export function useCommunityHub() {
   const hasMoreMembers = members.length < memberTotal;
   const loadingFeed = feedQuery.loading;
   const error = spacesQuery.error ?? feedQuery.error;
-  const fetchFeed = feedQuery.refetch;
+  const refetchFeed = feedQuery.refetch;
+  const refetchLinked = linkedQuery.refetch;
+  const fetchFeed = useCallback(async () => {
+    if (postId) void refetchLinked();
+    await refetchFeed();
+  }, [postId, refetchLinked, refetchFeed]);
   const fetchLeaderboard = leaderboardQuery.refetch;
 
   const showMoreMembers = useCallback(() => setMemberPages((p) => p + 1), []);
@@ -243,7 +264,7 @@ export function useCommunityHub() {
 
   return {
     spaces, active, activeKey, setActiveKey,
-    feed, shoutouts, stats, people,
+    feed, linkedPost, shoutouts, stats, people,
     members, memberTotal, hasMoreMembers, showMoreMembers, memberQuery, searchMembers,
     leaderboard, myRank, lbPeriod, setLbPeriod,
     typeFilter, setTypeFilter, tagFilter, setTagFilter, query, setQuery,

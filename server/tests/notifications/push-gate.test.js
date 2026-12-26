@@ -123,3 +123,29 @@ describe('dispatch reads the push preferences column', () => {
     expect(query.include[0].attributes).toEqual(expect.arrayContaining(['quietHours', 'timezone']));
   });
 });
+
+describe('what a tap needs to know', () => {
+  it('sends the clan and the hat with the push', async () => {
+    models.User.findAll.mockResolvedValue(userWith(null));
+
+    await orchestrator.pushOnly({
+      eventKey: NOTIFICATION_EVENTS.CHAT_MESSAGE_NEW,
+      recipients,
+      payload: { title: 'Omar', message: 'Hi', actionUrl: '/mentor/messages?discussion=g1', clanId: 'k1' },
+    });
+    expect(pushService.send.mock.calls[0][1].data).toMatchObject({ clanId: 'k1', audience: 'mentor' });
+  });
+
+  it('lets a sender say a notice is for every hat while linking to one home', async () => {
+    models.User.findAll.mockResolvedValue(userWith(null));
+    models.Notification.create.mockImplementation(async (row) => row);
+
+    await orchestrator.dispatch({
+      eventKey: NOTIFICATION_EVENTS.ADMIN_MEETING_INVITE,
+      recipients,
+      payload: { title: 'Meeting', message: 'Soon', actionUrl: '/mentor/dashboard', audience: 'any', clanId: 'k1' },
+    });
+    expect(models.Notification.create.mock.calls[0][0]).toMatchObject({ audience: 'any', clanId: 'k1' });
+    expect(pushService.send.mock.calls[0][1].data).toMatchObject({ audience: 'any', clanId: 'k1' });
+  });
+});

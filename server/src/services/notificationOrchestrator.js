@@ -96,6 +96,7 @@ class NotificationOrchestrator {
       const shouldSkipByDedupe = await this.shouldSkipByDedupe(recipient.userId, matrix.type, dedupe, payload);
 
       const settings = user.settings || null;
+      const audience = payload.audience || resolveAudience(eventKey, payload.actionUrl);
       const preferenceKey = matrix.preferenceKey;
 
       // In-app channel
@@ -104,7 +105,9 @@ class NotificationOrchestrator {
           const created = await models.Notification.create({
             userId: recipient.userId,
             type: matrix.type,
-            audience: resolveAudience(eventKey, payload.actionUrl),
+            // A notice for everyone can still link each person to their own home,
+            // so a sender may say 'any' where the link alone would name one role.
+            audience,
             title: payload.title,
             message: payload.message,
             actionUrl: payload.actionUrl || null,
@@ -244,7 +247,11 @@ class NotificationOrchestrator {
                 actionUrl: payload.actionUrl || null,
                 type: matrix.type,
                 relatedEntityType: payload.relatedEntityType || null,
-                relatedEntityId: payload.relatedEntityId || null
+                relatedEntityId: payload.relatedEntityId || null,
+                // Which hat and which clan it is about, so a tap on the phone can
+                // open the page there instead of wherever the app was left.
+                audience,
+                clanId: payload.clanId || null
               }
             })
             .catch((e) => console.error('[Push] dispatch failed:', e.message));
@@ -306,6 +313,8 @@ class NotificationOrchestrator {
         type: matrix.type,
         relatedEntityType: payload.relatedEntityType || null,
         relatedEntityId: payload.relatedEntityId || null,
+        audience: payload.audience || resolveAudience(eventKey, payload.actionUrl),
+        clanId: payload.clanId || null,
         ...(payload.data || {})
       }
     });

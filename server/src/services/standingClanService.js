@@ -1038,6 +1038,7 @@ class StandingClanService {
           actionLabel: approved ? 'Open clan team' : 'View cockpit',
           relatedEntityType: approved ? 'clan' : 'standing_clan_request',
           relatedEntityId: approved ? request.createdClanId : request.id,
+          clanId: approved ? request.createdClanId || null : null,
         },
       });
     } catch (err) {

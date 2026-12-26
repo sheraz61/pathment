@@ -63,7 +63,7 @@ class AbsenceLeaveService {
     const mentors = await models.ClanMembership.findAll({ where: { clanId, role: { [Op.in]: ['lead_mentor', 'co_mentor'] }, status: 'active' }, attributes: ['userId'] });
     await this._tell(NOTIFICATION_EVENTS.ABSENCE_LEAVE_REQUESTED, [...new Set([clan.leadMentorId, ...mentors.map((m) => m.userId)])].filter((id) => id && id !== user.id), {
       title: `${nameOf(user)} asks for leave on ${dayText(sessionDate)}`, message: `Reason: ${why}`,
-      actionUrl: '/mentor/review', actionLabel: 'Open Clan Review', relatedEntityId: row.id, clanId,
+      actionUrl: `/mentor/review?clan=${clanId}`, actionLabel: 'Open Clan Review', relatedEntityId: row.id, clanId,
     });
     return this.json(row);
   }

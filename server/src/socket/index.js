@@ -281,6 +281,7 @@ function initSocket(httpServer) {
             actionLabel: notification.actionLabel,
             relatedEntityType: notification.relatedEntityType,
             relatedEntityId: notification.relatedEntityId,
+            clanId: notification.clanId || null,
             createdAt: notification.createdAt,
             conversationId: result.conversationId
           });

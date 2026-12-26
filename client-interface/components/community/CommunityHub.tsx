@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { Suspense, useEffect, useMemo, useState } from 'react';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { toast } from 'sonner';
 import {
   Users, Loader2, PartyPopper, Trophy, HelpCircle, MessagesSquare, BookOpen, Smile, Sunrise,
@@ -176,8 +177,8 @@ function Thread({ post, canModerate, readOnly, people, onChanged }: { post: Comm
 }
 
 /* ── Post card ──────────────────────────────────────────────────────────── */
-function PostCard({ post, canModerate, hub }: { post: CommunityPost; canModerate: boolean; hub: ReturnType<typeof useCommunityHub> }) {
-  const [open, setOpen] = useState(false);
+function PostCard({ post, canModerate, hub, startOpen = false }: { post: CommunityPost; canModerate: boolean; hub: ReturnType<typeof useCommunityHub>; startOpen?: boolean }) {
+  const [open, setOpen] = useState(startOpen);
   const [menu, setMenu] = useState(false);
   const [reporting, setReporting] = useState(false);
   const meta = TYPE_META[post.type] ?? TYPE_META.discussion;
@@ -704,7 +705,19 @@ type SortKey = (typeof SORTS)[number]['key'];
  * of this screen would mean three places for them to drift apart.
  */
 export default function CommunityHub() {
-  const hub = useCommunityHub();
+  // The hub reads ?post= from the address, which a prerendered page only knows
+  // in the browser.
+  return (
+    <Suspense fallback={<div className="flex items-center justify-center py-24"><Loader2 className="h-8 w-8 animate-spin text-brand-600" /></div>}>
+      <Hub />
+    </Suspense>
+  );
+}
+
+function Hub() {
+  const router = useRouter();
+  const pathname = usePathname();
+  const hub = useCommunityHub(useSearchParams().get('post'));
   const [showMembers, setShowMembers] = useState(false);
   const [composing, setComposing] = useState(false);
   const [sort, setSort] = useState<SortKey>('latest');
@@ -857,7 +870,20 @@ export default function CommunityHub() {
             </button>
           )}
 
-          {hub.loadingFeed ? (
+          {hub.linkedPost && (
+            <section className="space-y-2" aria-label="The post you opened">
+              <PostCard key={hub.linkedPost.id} post={hub.linkedPost} canModerate={canModerate} hub={hub} startOpen />
+              <button
+                type="button"
+                onClick={() => router.replace(pathname, { scroll: false })}
+                className="text-sm font-medium text-brand-600 hover:text-brand-700"
+              >
+                Show all posts
+              </button>
+            </section>
+          )}
+
+          {hub.linkedPost ? null : hub.loadingFeed ? (
             <div className="flex items-center justify-center py-16"><Loader2 className="h-7 w-7 animate-spin text-brand-600" /></div>
           ) : hub.error ? (
             <div className="rounded-2xl border border-border bg-card py-12 text-center">

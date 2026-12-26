@@ -910,6 +910,7 @@ class HandoverPoolService {
         actionLabel: 'Open my dashboard',
         emailSubject: `You are now in ${toName}`,
         ...entity('handover_claim_mentee'),
+        clanId: toClan.id,
       },
     });
 
@@ -928,6 +929,7 @@ class HandoverPoolService {
           actionLabel: 'View mentees',
           emailSubject: `${menteeName} joined ${toName} from the handover pool`,
           ...entity('handover_claim_new_clan'),
+          clanId: toClan.id,
         },
       });
     }

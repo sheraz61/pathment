@@ -378,6 +378,7 @@ class NotificationScheduler {
           actionLabel: 'Open Task',
           relatedEntityType: 'assigned_task',
           relatedEntityId: task.id,
+          clanId: task.clanId || null,
           emailSubject: 'Pathment: Task deadline approaching',
           emailBodyHtml,
           emailPlainBody
@@ -475,6 +476,7 @@ class NotificationScheduler {
             actionLabel: 'Open Task',
             relatedEntityType: 'assigned_task',
             relatedEntityId: task.id,
+            clanId: task.clanId || null,
             emailSubject: 'Pathment: Submission deadline passed',
             emailBodyHtml,
             emailPlainBody
@@ -494,6 +496,7 @@ class NotificationScheduler {
           actionLabel: 'Review Task',
           relatedEntityType: 'assigned_task',
           relatedEntityId: task.id,
+          clanId: task.clanId || null,
           emailSubject: 'Pathment: Submission deadline passed'
         },
         dedupe

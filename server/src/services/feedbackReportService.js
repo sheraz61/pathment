@@ -3,6 +3,7 @@ const { models } = require('../db');
 const { NotFoundError, ValidationError, AuthorizationError } = require('../utils/errors/errorTypes');
 const notificationOrchestrator = require('./notificationOrchestrator');
 const { NOTIFICATION_EVENTS } = require('../config/notificationMatrix');
+const { byPortal } = require('./recipientPortals');
 const { runWithRequestContext } = require('../utils/auditContext');
 
 /** Cross-workspace reads for the platform console. */
@@ -302,6 +303,7 @@ class FeedbackReportService {
     const statusChanged = status !== undefined && status !== prevStatus;
     if (statusChanged && report.reporter) {
       try {
+        const [{ portal } = { portal: 'mentee' }] = await byPortal([report.reporterId]);
         const label = STATUS_LABELS[report.status];
         const note = report.resolutionNote ? `: "${report.resolutionNote}"` : '';
         await notificationOrchestrator.dispatch({
@@ -311,7 +313,12 @@ class FeedbackReportService {
             title: `Your feedback is now: ${label}`,
             message: `"${report.title}" was updated to ${label}${note}. Thanks for helping us improve Pathment.`,
             emailSubject: `Update on your feedback: ${label}`,
+            // Their own list of reports, which opens over any page.
+            actionUrl: `/${portal}/dashboard?feedback=mine`,
+            actionLabel: 'See my reports',
+            audience: 'any',
             // No relatedEntityId so each status change notifies (not deduped).
+            relatedEntityType: 'feedback_report',
           },
         });
       } catch (e) {

@@ -339,6 +339,7 @@ class CohortReviewService {
             actionUrl: '/mentee/dashboard',
             actionLabel: 'View Dashboard',
             relatedEntityType: 'review_session',
+            clanId: session.clanId || null,
           },
           channelOverrides: { inApp: true, email: true },
         }).catch((e) => console.error(`[review] absent notify failed for mentee ${entry.menteeId}:`, e.message));

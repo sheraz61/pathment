@@ -67,6 +67,11 @@ const feed = catchAsync(async (req, res) => {
   res.status(200).json(successResponse('Community feed retrieved', data));
 });
 
+const getPost = catchAsync(async (req, res) => {
+  const post = await communityService.getPost(req.user, req.params.id);
+  res.status(200).json(successResponse('Post retrieved', { post }));
+});
+
 // ── posts ────────────────────────────────────────────────────────────────
 const createPost = catchAsync(async (req, res) => {
   const post = await communityService.createPost(req.user, req.body);
@@ -137,7 +142,7 @@ const resolveReport = catchAsync(async (req, res) => {
 
 module.exports = {
   listSpaces, members, people, leaderboard, feed, uploadAttachments,
-  createPost, updatePost, deletePost, pinPost, react,
+  getPost, createPost, updatePost, deletePost, pinPost, react,
   listComments, addComment, updateComment, deleteComment, acceptAnswer,
   report, listReports, resolveReport
 };

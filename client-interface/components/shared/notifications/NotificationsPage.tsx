@@ -1,13 +1,14 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Bell, Check, Loader2, Trash2 } from 'lucide-react';
+import { Bell, Check, ChevronRight, Loader2, Trash2 } from 'lucide-react';
 
 import { messagingApi } from '@/lib/services/messaging-api';
 import { usePagination } from '@/lib/hooks/shared/usePagination';
 import { TablePagination } from '@/components/shared/TablePagination';
 import type { NotificationItem } from '@/lib/types/messaging';
 import { matchesRole } from '@/lib/utils/notification-audience';
+import { useOpenNotification } from '@/lib/hooks/shared/useOpenNotification';
 
 interface NotificationsPageProps {
   role: 'admin' | 'mentor' | 'mentee';
@@ -35,6 +36,7 @@ function formatTime(dateString: string): string {
 
 export default function NotificationsPage({ role }: NotificationsPageProps) {
   const pagination = usePagination({ initialPage: 1, initialLimit: 10 });
+  const openNotification = useOpenNotification(role);
 
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [showAllRoles, setShowAllRoles] = useState(false);
@@ -93,6 +95,11 @@ export default function NotificationsPage({ role }: NotificationsPageProps) {
     } catch (error) {
       console.error('Failed to mark notification as read:', error);
     }
+  };
+
+  const handleOpen = (notification: NotificationItem) => {
+    if (notification.status === 'unread') void handleMarkRead(notification.id);
+    openNotification(notification);
   };
 
   const handleDelete = async (notificationId: string) => {
@@ -177,7 +184,19 @@ export default function NotificationsPage({ role }: NotificationsPageProps) {
                         )}
                       </div>
                       <p className="mt-1 text-sm text-slate-600">{notification.message}</p>
-                      <p className="mt-2 text-xs text-slate-400">{formatTime(notification.createdAt)}</p>
+                      <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-400">
+                        <span>{formatTime(notification.createdAt)}</span>
+                        {notification.actionUrl && (
+                          <button
+                            type="button"
+                            onClick={() => handleOpen(notification)}
+                            className="inline-flex items-center gap-0.5 font-medium text-brand-600 hover:text-brand-700"
+                          >
+                            {notification.actionLabel || 'Open'}
+                            <ChevronRight className="w-3 h-3" aria-hidden />
+                          </button>
+                        )}
+                      </div>
                     </div>
 
                     <div className="shrink-0 flex items-center gap-1">

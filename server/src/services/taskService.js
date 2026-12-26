@@ -1173,6 +1173,7 @@ class TaskService {
         actionLabel: 'Review & confirm',
         relatedEntityType: 'enrollment',
         relatedEntityId: enrollment.id,
+        clanId: clanIds.length === 1 ? clanIds[0] : null,
         emailSubject: 'Pathment: a mentee is ready to complete their program'
       },
       dedupe: {
@@ -1505,6 +1506,7 @@ class TaskService {
         actionLabel: 'Open task',
         relatedEntityType: 'assigned_task',
         relatedEntityId: task.id,
+        clanId: task.clanId || null,
       },
     }).catch((e) => console.error('[Task] due-date notification failed:', e.message));
 

@@ -735,7 +735,7 @@ class PoolClanSelectionService {
         recipients: recipients.map((userId) => ({ userId })),
         payload: {
           title, message,
-          actionUrl: `/admin/clans/${clan.id}?tab=shortlist`,
+          actionUrl: `/admin/pools/rounds/${clan.id}?tab=selection`,
           actionLabel: 'Open round',
           relatedEntityType: dedupeType,
           relatedEntityId,

@@ -249,10 +249,10 @@ class ReviewScheduleService {
    */
   async _dispatchInApp(schedule, menteeIds, { eventKey, title, message, mentorLabel = 'Open review', menteeLabel = 'Join review' }) {
     const inAppOnly = { inApp: true, email: false, chat: false };
-    const base = { title, message, relatedEntityType: 'review_session' };
+    const base = { title, message, relatedEntityType: 'review_session', clanId: schedule.clanId };
     await notificationOrchestrator.dispatch({
       eventKey, recipients: [{ userId: schedule.mentorId }],
-      payload: { ...base, actionLabel: mentorLabel, actionUrl: '/mentor/review' }, channelOverrides: inAppOnly,
+      payload: { ...base, actionLabel: mentorLabel, actionUrl: `/mentor/review?clan=${schedule.clanId}` }, channelOverrides: inAppOnly,
     });
     if (menteeIds && menteeIds.length) {
       await notificationOrchestrator.dispatch({

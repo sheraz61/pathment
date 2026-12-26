@@ -6,6 +6,7 @@ const cohortService = require('./cohortService');
 const emailService = require('./emailService');
 const notificationOrchestrator = require('./notificationOrchestrator');
 const { NOTIFICATION_EVENTS } = require('../config/notificationMatrix');
+const { byPortal } = require('./recipientPortals');
 const cfg = require('../config/reviewMeeting');
 const { buildEventIcs } = require('../utils/ics');
 const { renderEmail, plainText } = require('../utils/emailTemplate');
@@ -145,12 +146,34 @@ class AdminMeetingService {
       live: { title: 'Meeting is live', message: `"${meeting.title}" is live now. Join in.`, label: 'Join meeting' },
       cancelled: { title: 'Meeting cancelled', message: `"${meeting.title}" has been cancelled.`, label: 'Open Pathment' },
     }[kind];
-    await notificationOrchestrator.dispatch({
-      eventKey: kind === 'live' ? NOTIFICATION_EVENTS.ADMIN_MEETING_REMINDER : NOTIFICATION_EVENTS.ADMIN_MEETING_INVITE,
-      recipients: ids.map((id) => ({ userId: id })),
-      payload: { title: copy.title, message: copy.message, actionUrl: '/', actionLabel: copy.label, relatedEntityType: 'admin_meeting' },
-      channelOverrides: { inApp: true, email: false, chat: false },
+    await this._tellAudience(meeting, ids, kind === 'live' ? NOTIFICATION_EVENTS.ADMIN_MEETING_REMINDER : NOTIFICATION_EVENTS.ADMIN_MEETING_INVITE, {
+      title: copy.title, message: copy.message, actionLabel: copy.label,
     });
+  }
+
+  /**
+   * Bell and phone, for an audience that spans roles. The Join banner shows on
+   * every page, so each person goes to their own home. '/' used to stand in for
+   * that: the phone app did nothing with it and the website reloaded itself.
+   * Shown under every hat, because one meeting is not about either.
+   */
+  async _tellAudience(meeting, ids, eventKey, payload) {
+    for (const { portal, userIds } of await byPortal(ids, meeting.clanId)) {
+      // eslint-disable-next-line no-await-in-loop
+      await notificationOrchestrator.dispatch({
+        eventKey,
+        recipients: userIds.map((userId) => ({ userId })),
+        payload: {
+          ...payload,
+          actionUrl: portal === 'admin' ? '/admin/meetings' : `/${portal}/dashboard`,
+          audience: 'any',
+          // No relatedEntityId, so the orchestrator never drops a repeat invite
+          // or takes a reminder for a copy of the invite.
+          relatedEntityType: 'admin_meeting',
+        },
+        channelOverrides: { inApp: true, email: false, chat: false },
+      });
+    }
   }
 
   // ── attendee side ─────────────────────────────────────────────────────────────
@@ -250,28 +273,17 @@ class AdminMeetingService {
       });
     }
 
-    // In-app notifications (bell + live socket). Audience spans roles, and the
-    // Join banner is global, so a root actionUrl + 'any' audience is right.
-    // Email handled above → dispatch in-app only.
+    // Bell and phone. The email is handled above.
     const eventKey = kind === 'invite' ? NOTIFICATION_EVENTS.ADMIN_MEETING_INVITE : NOTIFICATION_EVENTS.ADMIN_MEETING_REMINDER;
     const msg = {
       invite: `You're invited to "${title}". You'll get a Join button when it goes live.`,
       '24h': `Reminder: "${title}" is in about 24 hours.`,
       '1h': `Heads up: "${title}" starts in about an hour.`,
     }[kind];
-    await notificationOrchestrator.dispatch({
-      eventKey,
-      recipients: ids.map((id) => ({ userId: id })),
-      payload: {
-        title: kind === 'invite' ? 'Meeting scheduled' : 'Meeting reminder',
-        message: msg,
-        actionUrl: '/',
-        actionLabel: 'Open Pathment',
-        // No relatedEntityId — avoid the orchestrator auto-dedupe dropping a
-        // re-sent invite or deduping reminders against the invite.
-        relatedEntityType: 'admin_meeting',
-      },
-      channelOverrides: { inApp: true, email: false, chat: false },
+    await this._tellAudience(meeting, ids, eventKey, {
+      title: kind === 'invite' ? 'Meeting scheduled' : 'Meeting reminder',
+      message: msg,
+      actionLabel: 'Open Pathment',
     }).catch((e) => console.error('[adminMeeting] in-app notify failed:', e.message));
   }
 

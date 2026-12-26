@@ -188,7 +188,7 @@ class RecurringSlotMaterializer {
    * A week is the right memory for this. In-app only on purpose - a paused
    * repeat is worth seeing, not worth an email.
    */
-  async _noteBacklog(menteeId, mentorId, overdueCount, title) {
+  async _noteBacklog(menteeId, mentorId, overdueCount, title, clanId = null) {
     if (!mentorId || mentorId === menteeId || !models.Notification) return;
     const since = new Date(Date.now() - 7 * 86400000);
     const already = await models.Notification.findOne({
@@ -215,6 +215,7 @@ class RecurringSlotMaterializer {
       actionLabel: 'Open mentee',
       relatedEntityType: 'recurring_backlog',
       relatedEntityId: menteeId,
+      clanId,
       status: 'unread',
     });
   }
@@ -299,7 +300,8 @@ class RecurringSlotMaterializer {
         menteeId,
         assigningMentorId,
         overdueOpen,
-        String(recConfig.title || '').trim() || 'Scheduled Task'
+        String(recConfig.title || '').trim() || 'Scheduled Task',
+        clanId
       );
     }
 

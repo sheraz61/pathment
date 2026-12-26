@@ -193,6 +193,7 @@ class ReviewMeetingService {
           actionUrl: '/mentee/dashboard?join=review',
           actionLabel: 'Join review',
           relatedEntityType: 'review_session',
+          clanId: session.clanId,
         },
         channelOverrides: { inApp: true, email: false, chat: false },
       });

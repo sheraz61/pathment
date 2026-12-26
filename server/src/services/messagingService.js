@@ -909,26 +909,39 @@ class MessagingService {
       const notificationOrchestrator = require('./notificationOrchestrator');
       const { NOTIFICATION_EVENTS } = require('../config/notificationMatrix');
 
-      notificationOrchestrator
-        .pushOnly({
-          eventKey: NOTIFICATION_EVENTS.CHAT_MESSAGE_NEW,
-          recipients: result.recipientIds.map((userId) => ({ userId })),
-          payload: {
-            title: name || 'Pathment',
-            // Trimmed to roughly what a lock screen shows anyway. A whole essay
-            // in a push payload is bytes nobody reads.
-            message: text.length > 160 ? `${text.slice(0, 160)}…` : text,
-            // The same path the bell row carries, so a tap from the phone and a
-            // tap from the list land on the same conversation.
-            actionUrl: result.notifications?.[0]?.actionUrl || null,
-            relatedEntityType: 'message',
-            relatedEntityId: result.message?.id || null,
-            // Lets the app recognise the thread, so a push for the conversation
-            // somebody is already reading does not interrupt them with it.
-            data: { conversationId: result.conversationId || null }
-          }
-        })
-        .catch((error) => logger.error('[Push] new message failed', { error: error.message }));
+      // One group holds mentors and mentees, and each reads it in their own
+      // portal, so everybody gets the link their own bell row carries.
+      const byLink = new Map();
+      for (const userId of result.recipientIds) {
+        const row = result.notifications?.find((item) => item.userId === userId);
+        const link = row?.actionUrl || null;
+        if (!byLink.has(link)) byLink.set(link, { link, clanId: row?.clanId || null, userIds: [] });
+        byLink.get(link).userIds.push(userId);
+      }
+
+      for (const { link, clanId, userIds } of byLink.values()) {
+        notificationOrchestrator
+          .pushOnly({
+            eventKey: NOTIFICATION_EVENTS.CHAT_MESSAGE_NEW,
+            recipients: userIds.map((userId) => ({ userId })),
+            payload: {
+              title: name || 'Pathment',
+              // Trimmed to roughly what a lock screen shows anyway. A whole essay
+              // in a push payload is bytes nobody reads.
+              message: text.length > 160 ? `${text.slice(0, 160)}…` : text,
+              // The same path the bell row carries, so a tap from the phone and a
+              // tap from the list land on the same conversation.
+              actionUrl: link,
+              clanId,
+              relatedEntityType: 'message',
+              relatedEntityId: result.message?.id || null,
+              // Lets the app recognise the thread, so a push for the conversation
+              // somebody is already reading does not interrupt them with it.
+              data: { conversationId: result.conversationId || null }
+            }
+          })
+          .catch((error) => logger.error('[Push] new message failed', { error: error.message }));
+      }
     } catch (error) {
       logger.error('[Push] new message failed', { error: error.message });
     }
@@ -1157,6 +1170,7 @@ class MessagingService {
           actionLabel: 'Open Chat',
           relatedEntityType: 'message',
           relatedEntityId: message.id,
+          clanId: isGroup ? discussionGroup.clanId || null : null,
           status: 'unread'
         }, { transaction });
       }));
@@ -1366,6 +1380,7 @@ class MessagingService {
         'actionLabel',
         'relatedEntityType',
         'relatedEntityId',
+        'clanId',
         'readAt',
         'sentAt',
         'emailSent',

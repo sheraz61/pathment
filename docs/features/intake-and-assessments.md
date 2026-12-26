@@ -150,6 +150,16 @@ as exact moments:
 | Assessment opens | `assessment_opens_at` (migration 176) | Before it, the applicant's link shows a countdown |
 | Last time to start | `assessment_deadline`, else `apply_closes_at` | Timed: nobody new can start after it, and whoever began keeps their full time. Untimed: the last moment to submit |
 
+**One applicant can have their own time.** `applications.assessment_opens_at` and
+`assessment_deadline` (migration 178, set together) replace the intake's two for that person only,
+earlier or later. Admins set it from the applicant's panel or for a selection ("Set time"), which
+calls `PUT /intake/cohorts/:id/applications/assessment-time` (`assessmentPipelineService.setTimes`).
+Only `intake.manage` holders can: no applicant route writes these fields, and a request for another
+time comes to the team by email. Each change emails a new link and **every earlier link stops
+working** (`issueAccessToken(…, { replaceOthers: true })`), and is written to the audit log
+(`intake.assessment_time_changed`). Anyone who started or submitted is skipped. Moving the intake's times later leaves
+individual times alone. Covered by `server/tests/unit/own-assessment-time.test.js`.
+
 One rule, `server/src/utils/assessmentWindow.js`, judged by the server's clock only:
 
 - **Refused early.** Start, draft, submit, upload, proctor events, snapshots and recordings all

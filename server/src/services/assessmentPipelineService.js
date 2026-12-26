@@ -12,10 +12,11 @@
  * happens (opening the link, starting, submitting, grading, accepting), so the
  * admin's list shows exactly where everyone is and when they got there.
  */
-const { models } = require('../db');
+const { models, sequelize } = require('../db');
 const { NotFoundError, ValidationError } = require('../utils/errors/errorTypes');
 const { generateRandomToken, hashToken } = require('../utils/jwt');
-const { assessmentWindow, describeMoment } = require('../utils/assessmentWindow');
+const { assessmentWindow, hasOwnTime, describeMoment, isTimeZone } = require('../utils/assessmentWindow');
+const { parseWallClock, zonedWallClockToUtc } = require('../utils/timezone');
 
 const ACCESS_TOKEN_TTL_DAYS = 60;
 const CLOSED = ['removed', 'rejected', 'withdrawn'];
@@ -29,6 +30,13 @@ const escapeHtml = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&a
 /** "Qantara assessment", but not "Qantara Assessment assessment". */
 const named = (title) => (/\b(assessment|test|exam|quiz)$/i.test(String(title).trim()) ? title : `${title} assessment`);
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+/** A date and time typed for an intake, as one exact moment. Both are needed: a blank time is never guessed. */
+function momentIn(date, time, timeZone, what) {
+  const at = /^\d{4}-\d{2}-\d{2}$/.test(date || '') && parseWallClock(time) ? zonedWallClockToUtc(date, time, timeZone) : null;
+  if (!at || Number.isNaN(at.getTime())) throw new ValidationError(`Choose the date and time for ${what}`);
+  return at;
+}
 
 /** The addresses to copy, tidied and checked before anything is sent. */
 function copyList(copyTo) {
@@ -99,10 +107,12 @@ class AssessmentPipelineService {
    * fresh private link. Returns what happened to each, so a 300-row send can
    * be read: sent, or skipped with the reason.
    *
+   * `replaceLinks` makes the new link the only one that works.
+   *
    * `copyTo` gets one summary of the whole send. Not a CC: each applicant's
    * email holds the private link that opens, and can start, their assessment.
    */
-  async sendInvites(cohortId, applicationIds, actor, { copyTo } = {}) {
+  async sendInvites(cohortId, applicationIds, actor, { copyTo, replaceLinks = false } = {}) {
     const copies = copyList(copyTo);
     const cohort = await models.Cohort.findByPk(cohortId, {
       include: [{ model: models.Program, as: 'program', attributes: ['id', 'name'] }],
@@ -149,7 +159,7 @@ class AssessmentPipelineService {
        * assessment went out.
        */
       // eslint-disable-next-line no-await-in-loop
-      const rawToken = await publicIntakeService.issueAccessToken(app);
+      const rawToken = await publicIntakeService.issueAccessToken(app, { replaceOthers: replaceLinks });
       // eslint-disable-next-line no-await-in-loop
       await app.update({
         assessmentInvitedAt: new Date(),
@@ -164,13 +174,70 @@ class AssessmentPipelineService {
         // A suppressed (bounced) address or mail not configured: their link works,
         // but the email won't reach them — say so rather than report a plain success.
         const warning = delivery && delivery.dead ? `Email not delivered (${delivery.reason || 'undeliverable'})` : null;
-        sent.push({ ...who, assessment: assessment.title, resent: app.assessmentInviteCount > 1, ...(warning ? { warning } : {}) });
+        sent.push({ ...who, assessment: assessment.title, ...(hasOwnTime(app) ? { ownTime: app.assessmentOpensAt } : {}), resent: app.assessmentInviteCount > 1, ...(warning ? { warning } : {}) });
       } catch (error) {
         skipped.push({ ...who, reason: `Email failed: ${error.message}` });
       }
     }
     const copied = sent.length ? await this._sendSummary(copies, { cohort, actor, sent, skipped, assessments: [...used.values()] }) : [];
     return { sent, skipped, total: ids.length, copied };
+  }
+
+  /**
+   * Give the chosen applicants their own assessment time, or (`clear`) put them
+   * back on the intake's. Everybody else keeps the intake's time. Only an admin
+   * can reach this: no applicant route writes these fields.
+   *
+   * Each one is emailed the new times with a NEW link, and every earlier link
+   * stops working. Whoever has begun or handed in is skipped with the reason,
+   * so a running attempt is never cut off. Who changed what is in the audit log.
+   */
+  async setTimes(cohortId, applicationIds, { clear = false, opensDate, opensTime, startByDate, startByTime } = {}, actor) {
+    const cohort = await models.Cohort.findByPk(cohortId);
+    if (!cohort) throw new NotFoundError('Cohort not found');
+    const ids = [...new Set((Array.isArray(applicationIds) ? applicationIds : []).filter(Boolean))];
+    if (!ids.length) throw new ValidationError('Choose whose time to change');
+    if (ids.length > 1000) throw new ValidationError('Change at most 1,000 at a time');
+
+    let times = { assessmentOpensAt: null, assessmentDeadline: null };
+    if (!clear) {
+      const zone = isTimeZone(cohort.timezone) ? cohort.timezone : 'UTC';
+      times = {
+        assessmentOpensAt: momentIn(opensDate, opensTime, zone, 'when it opens'),
+        assessmentDeadline: momentIn(startByDate, startByTime, zone, 'the last time to start'),
+      };
+      if (times.assessmentOpensAt >= times.assessmentDeadline) throw new ValidationError('It must open before the last time to start');
+      if (times.assessmentDeadline <= new Date()) throw new ValidationError('That time has already passed');
+      if (times.assessmentDeadline > new Date(Date.now() + (ACCESS_TOKEN_TTL_DAYS - 1) * 24 * 60 * 60 * 1000)) {
+        throw new ValidationError(`Choose a time within the next ${ACCESS_TOKEN_TTL_DAYS - 1} days, while their link still works`);
+      }
+    }
+
+    const apps = await models.Application.findAll({ where: { id: ids, cohortId } });
+    const byId = new Map(apps.map((a) => [a.id, a]));
+    const changed = [];
+    const skipped = [];
+    for (const id of ids) {
+      const app = byId.get(id);
+      if (!app) { skipped.push({ id, reason: 'Not in this intake' }); continue; }
+      const who = { id, email: app.email, name: [app.firstName, app.lastName].filter(Boolean).join(' ') };
+      if ([...CLOSED, 'accepted'].includes(app.status)) { skipped.push({ ...who, reason: `Application is ${app.status}` }); continue; }
+      // eslint-disable-next-line no-await-in-loop
+      const attempt = await models.AssessmentSubmission.findOne({ where: { applicationId: id }, attributes: ['status'] });
+      if (attempt) { skipped.push({ ...who, reason: attempt.status === 'in_progress' ? 'Already started' : 'Already submitted' }); continue; }
+      const before = { assessmentOpensAt: app.assessmentOpensAt || null, assessmentDeadline: app.assessmentDeadline || null };
+      // eslint-disable-next-line no-await-in-loop
+      await sequelize.transaction(async (transaction) => {
+        await app.update(times, { transaction });
+        await models.AuditLog.create({
+          organizationId: app.organizationId, userId: actor?.id || null, action: 'intake.assessment_time_changed',
+          entityType: 'Application', entityId: app.id, oldValues: before, newValues: times,
+        }, { transaction });
+      });
+      changed.push(who);
+    }
+    const mail = changed.length ? await this.sendInvites(cohortId, changed.map((c) => c.id), actor, { replaceLinks: true }) : { sent: [], skipped: [] };
+    return { changed, skipped, ...times, emailed: { sent: mail.sent, skipped: mail.skipped } };
   }
 
   /**
@@ -187,7 +254,7 @@ class AssessmentPipelineService {
     const person = (p) => (p.name ? `${p.name} (${p.email})` : p.email || 'Unknown applicant');
     const several = assessments.length > 1;
     const groups = [
-      [`Sent to ${plural(reached.length, 'applicant')}`, reached.map((p) => `${person(p)}${several ? `: ${p.assessment}` : ''}`)],
+      [`Sent to ${plural(reached.length, 'applicant')}`, reached.map((p) => `${person(p)}${several ? `: ${p.assessment}` : ''}${p.ownTime ? `, own time: opens ${describeMoment(p.ownTime, cohort.timezone)}` : ''}`)],
       [`Not sent to ${plural(missed.length, 'applicant')}`, missed.map((p) => `${person(p)}: ${p.reason}`)],
     ].filter(([, rows]) => rows.length);
     const wording = assessments.map((a) => [
@@ -238,9 +305,10 @@ class AssessmentPipelineService {
   /** What an applicant's email says. */
   _compose(app, cohort, assessment, link) {
     const programName = cohort.program?.name || 'the programme';
-    const { opensAt, closesAt, notOpen } = assessmentWindow(cohort);
+    const { opensAt, closesAt, notOpen } = assessmentWindow(cohort, app);
+    const own = hasOwnTime(app);
     const timed = Boolean(assessment.enforceTimeLimit && assessment.timeLimitMins);
-    const notes = [];
+    const notes = own ? ['This time was set for you personally. It replaces any time in an earlier email. Links in earlier emails no longer work, so please use the one below.'] : [];
     // Times are written in the intake's timezone; the link shows their own.
     if (notOpen) {
       notes.push(`It opens on ${describeMoment(opensAt, cohort.timezone)}. You can open your link before then to see a countdown in your own time. The start button appears by itself.`);
@@ -273,7 +341,7 @@ class AssessmentPipelineService {
       <p style="margin:24px 0"><a href="${link}" style="background:#0066FF;color:#fff;padding:12px 20px;border-radius:6px;text-decoration:none">${notOpen ? 'Open my assessment page' : 'Start my assessment'}</a></p>
       <p style="color:#64748b;font-size:13px">This link is personal to you, so please don't share it.</p>
     </div>`;
-    return { subject: `Your assessment for ${programName}`, html, text };
+    return { subject: `Your assessment${own ? ' time' : ''} for ${programName}`, html, text };
   }
 }
 

@@ -28,10 +28,11 @@ const oneShot = (assessment) => Boolean(assessment?.proctored || (assessment?.en
  * Whoever already began is judged by the clock they began with, so moving the
  * opening time or passing the last start never cuts a running attempt short.
  */
-function assertWindowOpen(cohort, assessment, submission) {
+function assertWindowOpen(application, assessment, submission) {
   // Handed in for good: each caller says so in its own words.
   if (oneShot(assessment) && submission && submission.status !== 'in_progress') return;
-  const { opensAt, notOpen, closed } = assessmentWindow(cohort);
+  const { cohort } = application;
+  const { opensAt, notOpen, closed } = assessmentWindow(cohort, application);
   if (notOpen && !submission) {
     throw new AssessmentNotOpenError(`This assessment opens on ${describeMoment(opensAt, cohort?.timezone)}.`);
   }
@@ -285,10 +286,11 @@ class PublicIntakeService {
    * link cannot be re-sent: it has to stay valid. The recent ones do, capped,
    * and each new link extends the one expiry they share.
    */
-  async issueAccessToken(application) {
+  async issueAccessToken(application, { replaceOthers = false } = {}) {
     const rawToken = generateRandomToken();
     const hash = hashToken(rawToken);
-    const kept = Array.isArray(application.accessTokenHashes) ? application.accessTokenHashes : [];
+    // `replaceOthers`: from now on only this link opens the application.
+    const kept = replaceOthers ? [] : Array.isArray(application.accessTokenHashes) ? application.accessTokenHashes : [];
     await application.update({
       accessTokenHash: hash,
       accessTokenHashes: [hash, ...kept.filter((h) => h && h !== hash)].slice(0, ACCESS_TOKENS_KEPT),
@@ -333,7 +335,7 @@ class PublicIntakeService {
     // Editing info closes with the apply window; the assessment can have its OWN
     // (later/earlier) deadline, falling back to the apply-closes date.
     const infoDeadline = cohort?.applyClosesAt || null;
-    const { opensAt: assessmentOpensAt, closesAt: assessmentDeadline, notOpen, closed: pastAssessmentDeadline } = assessmentWindow(cohort, now);
+    const { opensAt: assessmentOpensAt, closesAt: assessmentDeadline, notOpen, closed: pastAssessmentDeadline } = assessmentWindow(cohort, application, now);
     // Removed by an admin counts as settled: nothing more can be changed.
     const decided = ['accepted', 'rejected', 'removed'].includes(application.status);
     const pastInfoDeadline = !!(infoDeadline && now > new Date(infoDeadline));
@@ -558,7 +560,7 @@ class PublicIntakeService {
     let existing = await models.AssessmentSubmission.findOne({
       where: { assessmentId: assignedId, applicationId: application.id }
     });
-    assertWindowOpen(cohort, full, existing);
+    assertWindowOpen(application, full, existing);
     // Once an admin has graded it, the applicant can't overwrite their work.
     if (existing && existing.status === 'graded') {
       throw new ConflictError('This assessment has already been graded and can no longer be changed.');
@@ -625,7 +627,7 @@ class PublicIntakeService {
     const assessment = await assessmentService.getAssessment(assignedId);
     const submission = await models.AssessmentSubmission.findOne({ where: { assessmentId: assignedId, applicationId: application.id } });
     // A recording may still be arriving after the end; nothing arrives before the start.
-    if (!forRecording || !submission) assertWindowOpen(cohort, assessment, submission);
+    if (!forRecording || !submission) assertWindowOpen(application, assessment, submission);
     return { application, cohort, assessment, submission };
   }
 
@@ -885,14 +887,14 @@ class PublicIntakeService {
     return `${base}/w/${workspace}/apply/status/${encodeURIComponent(rawToken)}`;
   }
 
-  async _sendApplicationEmail(email, cohort, statusUrl, requiresAssessment, hasAssessment = false) {
+  async _sendApplicationEmail(email, cohort, statusUrl, requiresAssessment, hasAssessment = false, application = null) {
     const programName = cohort.program?.name || 'the program';
     const action = requiresAssessment
       ? 'Your next step is to complete a short assessment. Your application moves to review once it&apos;s in.'
       : hasAssessment
         ? 'You can complete an optional assessment to strengthen your application, or just track its status.'
         : "We've received your application and will be in touch.";
-    const { opensAt, notOpen } = assessmentWindow(cohort);
+    const { opensAt, notOpen } = assessmentWindow(cohort, application);
     const opens = hasAssessment && notOpen
       ? `<p>The assessment opens on <strong>${describeMoment(opensAt, cohort.timezone)}</strong>. Your link shows a countdown in your own time.</p>`
       : '';
@@ -947,7 +949,7 @@ class PublicIntakeService {
     const requiresAssessment = Boolean(application.assignedAssessmentId && application.cohort.assessmentRequired);
     await this._sendApplicationEmail(
       email, application.cohort, this.buildStatusUrl(rawToken),
-      requiresAssessment, Boolean(application.assignedAssessmentId),
+      requiresAssessment, Boolean(application.assignedAssessmentId), application,
     ).catch(() => {});
     return generic;
   }
@@ -976,7 +978,7 @@ class PublicIntakeService {
 
     const rawToken = await this.issueAccessToken(application);
     const requiresAssessment = Boolean(application.assignedAssessmentId && cohort.assessmentRequired);
-    await this._sendApplicationEmail(email, cohort, this.buildStatusUrl(rawToken), requiresAssessment, !!application.assignedAssessmentId).catch(() => {});
+    await this._sendApplicationEmail(email, cohort, this.buildStatusUrl(rawToken), requiresAssessment, !!application.assignedAssessmentId, application).catch(() => {});
     return generic;
   }
 }

@@ -118,9 +118,11 @@ export default function ApplicationStatusPage() {
       .finally(() => setLoading(false));
   }, [token]);
 
-  /** The countdown asking again: the page stays as it is, whatever happens. */
+  /** The countdown asking again. The page stays through a bad connection, but not once its link was replaced. */
   const refresh = useCallback(
-    () => publicApi.getStatus(token).then((d: StatusData) => setData(d)).catch(() => {}),
+    () => publicApi.getStatus(token).then((d: StatusData) => setData(d)).catch((e) => {
+      if (e?.response?.status === 404) setError('This link was replaced by a newer one. Open the link in the latest email we sent you.');
+    }),
     [token],
   );
 

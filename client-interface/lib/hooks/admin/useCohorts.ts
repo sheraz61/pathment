@@ -24,6 +24,8 @@ export interface Cohort {
   publicSlug?: string | null;
   assessmentId?: string | null;
   assessmentRequired?: boolean;
+  assessmentOpensAt?: string | null;
+  assessmentDeadline?: string | null;
   intakeFormSchema?: unknown[];
   program?: { id: string; name: string; pictureUrl?: string | null } | null;
   applicationCount?: number;

@@ -79,5 +79,7 @@ router.post('/cohorts/:id/applications/bulk-reject', ...adminOnly, intakeControl
 router.post('/cohorts/:id/applications/bulk-confirm-level', ...adminOnly, intakeController.bulkConfirmLevels);
 // Email each chosen applicant the assessment for their level (with a fresh private link).
 router.post('/cohorts/:id/applications/send-assessment', ...adminOnly, intakeController.sendAssessmentInvites);
+// A different assessment time for some applicants; everyone else keeps the intake's.
+router.put('/cohorts/:id/applications/assessment-time', ...adminOnly, intakeController.setAssessmentTimes);
 
 module.exports = router;

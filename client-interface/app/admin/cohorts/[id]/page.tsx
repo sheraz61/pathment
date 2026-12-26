@@ -28,6 +28,7 @@ import { tzList } from '@/components/shared/LocationPicker';
 import { DeleteWithPreview } from '@/components/admin/DeleteWithPreview';
 import { SelectMenu, type SelectOption } from '@/components/shared/SelectMenu';
 import { SendAssessmentButton } from '@/components/admin/SendAssessmentButton';
+import { AssessmentTimeRow, SetAssessmentTimeButton, describeTimes, hasOwnTime, intakeZone, type IntakeTimes } from '@/components/admin/AssessmentTimeDialog';
 import { SubmissionReview } from '@/components/admin/SubmissionReview';
 import { RemoveFromIntakePanel } from '@/components/admin/RemoveFromIntakePanel';
 import RichTextEditor from '@/components/shared/RichTextEditor';
@@ -147,9 +148,11 @@ function fullName(a: Application) {
 }
 
 function ApplicationDrawer({
-  app, fields, onClose, onUpdate, onAccept, onReject, levels, levelLabel, onRemoved, onUpdated,
+  app, cohort, fields, onClose, onUpdate, onAccept, onReject, levels, levelLabel, onRemoved, onUpdated,
 }: {
   app: Application;
+  /** For the assessment times everyone in the intake shares. */
+  cohort: IntakeTimes;
   /** The intake's form, for the questions behind their answers. */
   fields?: { key: string; label: string }[];
   onClose: () => void;
@@ -293,8 +296,13 @@ function ApplicationDrawer({
                 )}
               </div>
               <PipelineTimeline timeline={detail.timeline} />
+              {!submittedAlready && !closedForPipeline && (
+                <AssessmentTimeRow cohortId={app.cohortId} cohort={cohort} canChange={detail.stage !== 'in_progress'}
+                  applicant={{ id: app.id, name: fullName(app), assessmentOpensAt: app.assessmentOpensAt, assessmentDeadline: app.assessmentDeadline }}
+                  onDone={() => { reloadDetail(); onUpdated?.(); }} />
+              )}
               {app.assessmentInvitedAt && !submittedAlready && !closedForPipeline && (
-                <p className="mt-2 text-[11px] text-slate-400">Resending emails them a new link. Their last few links keep working.</p>
+                <p className="mt-2 text-[11px] text-slate-400">Resending emails them a new link. Changing their time also turns off their old links.</p>
               )}
             </div>
           )}
@@ -1304,7 +1312,14 @@ export default function CohortReviewPage({ params }: { params: Promise<{ id: str
     if (key === 'status') {
       return <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium ${STATUS_CHIP[a.status]}`}>{a.status.replace(/_/g, ' ')}</span>;
     }
-    if (key === 'stage') return <StageChip stage={a.stage} />;
+    if (key === 'stage') {
+      return (
+        <div>
+          <StageChip stage={a.stage} />
+          {hasOwnTime(a) && <p className="mt-1 whitespace-nowrap text-[11px] text-amber-700 dark:text-amber-400" title="Their own assessment time, not the intake’s">{describeTimes(a.assessmentOpensAt, a.assessmentDeadline, intakeZone(cohort))}</p>}
+        </div>
+      );
+    }
     if (key === 'score') {
       return (
         <div className="flex items-center gap-2">
@@ -1615,6 +1630,10 @@ export default function CohortReviewPage({ params }: { params: Promise<{ id: str
           <PassThresholdControl cohortId={id} value={passThreshold} onSaved={refetch} />
           {/* Selected applicants → each gets their level's assessment by email. */}
           <SendAssessmentButton cohortId={id} applicationIds={[...selected]} onDone={() => { setSelected(new Set()); refetch(); }} />
+          {cohort && (
+            <SetAssessmentTimeButton cohortId={id} cohort={cohort} onDone={() => { setSelected(new Set()); refetch(); }}
+              applicants={applications.filter((a) => selected.has(a.id)).map((a) => ({ id: a.id, name: fullName(a), assessmentOpensAt: a.assessmentOpensAt, assessmentDeadline: a.assessmentDeadline }))} />
+          )}
           {/*
             There is no "add to a pool" here any more. An applicant reaches a
             selection round by being ACCEPTED into the intake the round is
@@ -1798,6 +1817,7 @@ export default function CohortReviewPage({ params }: { params: Promise<{ id: str
       {liveOpen && (
         <ApplicationDrawer
           app={liveOpen}
+          cohort={cohort || {}}
           fields={cohort?.intakeFormSchema as { key: string; label: string }[] | undefined}
           onClose={() => setOpen(null)}
           onUpdate={updateApplication}

@@ -33,6 +33,9 @@ export interface Application {
   stage?: string;
   assessmentInvitedAt?: string | null;
   assessmentInviteCount?: number;
+  /** Their own assessment time, when they were given one. Null = the intake's. */
+  assessmentOpensAt?: string | null;
+  assessmentDeadline?: string | null;
   /** The level the applicant picked themselves (untouched by any review). */
   selfSelectedLevel?: string | null;
   /** Evidence-based placement: the level the rules landed on + the proof. */

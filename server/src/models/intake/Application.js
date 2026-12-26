@@ -196,6 +196,16 @@ module.exports = (sequelize, DataTypes) => {
       defaultValue: 0,
       field: 'assessment_invite_count'
     },
+    // Their own assessment time, set together: replaces the intake's opening and
+    // last start for this applicant only (utils/assessmentWindow). Null = the intake's.
+    assessmentOpensAt: {
+      type: DataTypes.DATE,
+      field: 'assessment_opens_at'
+    },
+    assessmentDeadline: {
+      type: DataTypes.DATE,
+      field: 'assessment_deadline'
+    },
     linkOpenedAt: {
       type: DataTypes.DATE,
       field: 'link_opened_at'

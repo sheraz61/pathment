@@ -110,6 +110,13 @@ export const applicationApi = {
    *  `copyTo` gets one summary of the send, without the links. */
   sendAssessment: (cohortId: string, applicationIds: string[], copyTo: string[] = []) =>
     apiClient.post(`/intake/cohorts/${cohortId}/applications/send-assessment`, { applicationIds, copyTo }, { timeout: 120000 }),
+  /** Give these applicants their own assessment time (typed in the intake's timezone), or `clear` it.
+   *  Emails each a new link; their earlier links stop working. */
+  setAssessmentTime: (
+    cohortId: string,
+    applicationIds: string[],
+    time: { clear: true } | { opensDate: string; opensTime: string; startByDate: string; startByTime: string },
+  ) => apiClient.put(`/intake/cohorts/${cohortId}/applications/assessment-time`, { applicationIds, ...time }, { timeout: 120000 }),
   /** What removing this applicant would undo (no changes). */
   removalPreview: (id: string) => apiClient.get(`/intake/applications/${id}/removal`),
   /** Take them out of the intake at any stage; `reason` is kept with who did it. */

@@ -6,6 +6,9 @@
  *   closesAt  a TIMED assessment: the last moment to start. Whoever began
  *             before it keeps their full time. Untimed: the last moment to submit.
  *
+ * An applicant given their own time has both on their application, and those
+ * replace the intake's two for them alone, whether earlier or later.
+ *
  * Always judged by the server's clock. Never by anything the browser says.
  */
 const TIMED_GRACE_MS = 90 * 1000;
@@ -19,9 +22,12 @@ const attemptDeadline = (assessment, submission) => (
     : null
 );
 
-function assessmentWindow(cohort, now = new Date()) {
-  const opensAt = toDate(cohort?.assessmentOpensAt);
-  const closesAt = toDate(cohort?.assessmentDeadline || cohort?.applyClosesAt);
+const hasOwnTime = (application) => Boolean(application?.assessmentOpensAt && application?.assessmentDeadline);
+
+function assessmentWindow(cohort, application = null, now = new Date()) {
+  const own = hasOwnTime(application);
+  const opensAt = toDate(own ? application.assessmentOpensAt : cohort?.assessmentOpensAt);
+  const closesAt = toDate(own ? application.assessmentDeadline : cohort?.assessmentDeadline || cohort?.applyClosesAt);
   return {
     opensAt,
     closesAt,
@@ -54,4 +60,4 @@ function isTimeZone(timeZone) {
   try { new Intl.DateTimeFormat('en-US', { timeZone }); return true; } catch { return false; }
 }
 
-module.exports = { TIMED_GRACE_MS, attemptDeadline, assessmentWindow, onOwnClock, describeMoment, isTimeZone };
+module.exports = { TIMED_GRACE_MS, attemptDeadline, assessmentWindow, hasOwnTime, onOwnClock, describeMoment, isTimeZone };

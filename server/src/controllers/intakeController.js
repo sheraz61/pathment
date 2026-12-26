@@ -377,6 +377,13 @@ const sendAssessmentInvites = catchAsync(async (req, res) => {
   res.status(200).json(successResponse(`Assessment sent to ${result.sent.length}`, result));
 });
 
+/** PUT /cohorts/:id/applications/assessment-time — give the chosen applicants their own assessment time, or clear it. */
+const setAssessmentTimes = catchAsync(async (req, res) => {
+  const { applicationIds, ...time } = req.body || {};
+  const result = await require('../services/assessmentPipelineService').setTimes(req.params.id, applicationIds, time, req.user);
+  res.status(200).json(successResponse(`Assessment time changed for ${result.changed.length}`, result));
+});
+
 /** GET /applications/:id/removal — what removing this applicant would undo (no writes). */
 const previewApplicationRemoval = catchAsync(async (req, res) => {
   const preview = await require('../services/applicationRemovalService').preview(req.params.id);
@@ -417,6 +424,7 @@ const commitUnassignedAssignment = catchAsync(async (req, res) => {
 module.exports = {
   deleteAssessmentSnapshots,
   sendAssessmentInvites,
+  setAssessmentTimes,
   previewApplicationRemoval,
   removeApplication,
   listCohorts,

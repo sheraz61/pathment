@@ -115,14 +115,14 @@ const NOTIFICATION_AUDIENCES = ['mentor', 'mentee', 'admin', 'any'];
 const NOTIFICATION_MATRIX = {
   // New applicant landed — in-app only (can be frequent; no email spam).
   [NOTIFICATION_EVENTS.APPLICATION_RECEIVED]: {
-    type: 'intake',
+    type: 'system',
     audience: 'admin',
     preferenceKey: 'application_received',
     channels: { inApp: true, email: false, chat: false }
   },
   // Cohort hit its application cap — admins should decide to raise it or close.
   [NOTIFICATION_EVENTS.APPLICATION_CAPACITY_REACHED]: {
-    type: 'intake',
+    type: 'system',
     audience: 'admin',
     preferenceKey: 'application_capacity_reached',
     channels: { inApp: true, email: true, chat: false }

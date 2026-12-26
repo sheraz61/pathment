@@ -355,11 +355,12 @@ class CohortIntakeService {
       const recipientIds = await this._adminRecipientIds(cohort);
       if (!recipientIds.length) return;
       const programName = cohort.program?.name || 'a program';
+      const title = `Cohort reached its cap of ${cohort.maxApplications} applications`;
       await notificationOrchestrator.dispatch({
         eventKey: NOTIFICATION_EVENTS.APPLICATION_CAPACITY_REACHED,
         recipients: recipientIds.map((userId) => ({ userId })),
         payload: {
-          title: 'Cohort reached its application cap',
+          title,
           message: `${programName} · ${cohort.name} hit its limit of ${cohort.maxApplications} applications (${count} received). Raise the cap to accept more, or leave it to stop new applicants.`,
           actionUrl: `/admin/cohorts/${cohort.id}`,
           actionLabel: 'Open admissions settings',
@@ -368,7 +369,8 @@ class CohortIntakeService {
           emailSubject: `Application cap reached: ${cohort.name}`
         },
         // One alert per cap value, so raising the cap can fire a fresh one later.
-        dedupe: { relatedEntityType: 'capacity_reached', relatedEntityId: `${cohort.id}:${cohort.maxApplications}` }
+        // The title carries the cap: relatedEntityId is a uuid and can't.
+        dedupe: { title }
       });
     } catch (e) { console.warn('[intake] capacity-reached notify failed:', e.message); }
   }

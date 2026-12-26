@@ -848,7 +848,8 @@ class ClanPublicJoinService {
         actionUrl: '/mentor/clan-team',
         actionLabel: 'Review request',
         relatedEntityType: 'clan_join_request',
-        relatedEntityId: request.id
+        relatedEntityId: request.id,
+        clanId: clan.id
       }
     });
   }
@@ -867,7 +868,8 @@ class ClanPublicJoinService {
         actionUrl: '/mentee/dashboard',
         actionLabel: 'Open PathMent',
         relatedEntityType: 'clan',
-        relatedEntityId: clan.id
+        relatedEntityId: clan.id,
+        clanId: approved ? clan.id : null
       }
     });
   }

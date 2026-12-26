@@ -778,7 +778,7 @@ class GamificationService {
         payload: {
           title: 'Level up',
           message: `You reached level ${newLevel}.`,
-          actionUrl: '/mentee/profile/progress',
+          actionUrl: '/mentee/gamification',
           actionLabel: 'View progress',
           relatedEntityType: 'mentee_profile',
           relatedEntityId: userId,

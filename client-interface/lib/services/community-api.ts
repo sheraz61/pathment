@@ -73,6 +73,7 @@ export const communityApi = {
   },
 
   // posts
+  post: (id: string) => apiClient.get(`/community/posts/${id}`),
   createPost: (data: CreatePostInput) => apiClient.post('/community/posts', data),
   updatePost: (id: string, data: Partial<Pick<CreatePostInput, 'body' | 'title' | 'tags' | 'linkUrl'>>) =>
     apiClient.patch(`/community/posts/${id}`, data),

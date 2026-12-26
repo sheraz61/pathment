@@ -716,7 +716,8 @@ class CohortService {
         actionUrl: '/mentee/tasks',
         actionLabel: 'Open my tasks',
         relatedEntityType: 'user',
-        relatedEntityId: mentorId
+        relatedEntityId: mentorId,
+        clanId: clanId || null
       }
     });
 

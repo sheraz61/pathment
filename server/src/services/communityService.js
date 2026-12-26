@@ -5,9 +5,16 @@ const spaceService = require('./communitySpaceService');
 const gamificationService = require('./gamificationService');
 const notificationOrchestrator = require('./notificationOrchestrator');
 const { NOTIFICATION_EVENTS } = require('../config/notificationMatrix');
+const { byPortal } = require('./recipientPortals');
 
 const fullName = (u) => (u ? `${u.firstName} ${u.lastName}`.trim() : null);
 const initials = (u) => (u ? `${(u.firstName || '').charAt(0)}${(u.lastName || '').charAt(0)}`.toUpperCase() : '?');
+/** What a post is drawn with: who wrote it, who it praises, and its reactions. */
+const postInclude = () => [
+  { model: models.User, as: 'author', attributes: ['id', 'firstName', 'lastName', 'profilePictureUrl'] },
+  { model: models.User, as: 'recipient', attributes: ['id', 'firstName', 'lastName'] },
+  { model: models.CommunityReaction, as: 'reactions', attributes: ['userId', 'type'] }
+];
 const photo = (u) => (u && u.profilePictureUrl) || null;
 
 const POST_TYPES = ['kudos', 'win', 'question', 'discussion', 'resource', 'meme', 'standup'];
@@ -94,11 +101,26 @@ class CommunityService {
     return [...new Set(mentionedUserIds.filter((id) => memberIds.has(id)))];
   }
 
-  async _notify(eventKey, recipientIds, payload) {
-    const recipients = [...new Set(recipientIds.filter(Boolean))].map((userId) => ({ userId }));
-    if (!recipients.length) return;
+  /** Tell people about a post, each with a link into the portal they read it in. */
+  async _notifyAboutPost(eventKey, recipientIds, post, payload) {
+    const ids = [...new Set(recipientIds.filter(Boolean))];
+    if (!ids.length) return;
+    const clanId = post.scopeType === 'clan' ? post.scopeId : null;
     try {
-      await notificationOrchestrator.dispatch({ eventKey, recipients, payload });
+      for (const { portal, userIds } of await byPortal(ids, clanId)) {
+        // eslint-disable-next-line no-await-in-loop
+        await notificationOrchestrator.dispatch({
+          eventKey,
+          recipients: userIds.map((userId) => ({ userId })),
+          payload: {
+            ...payload,
+            actionUrl: `/${portal}/community?post=${post.id}`,
+            relatedEntityType: 'community_post',
+            relatedEntityId: post.id,
+            clanId,
+          },
+        });
+      }
     } catch (e) {
       console.error('[Community] notification dispatch failed:', e.message);
     }
@@ -336,11 +358,7 @@ class CommunityService {
       where,
       order: [['created_at', 'DESC']],
       limit: safeLimit + 1,
-      include: [
-        { model: models.User, as: 'author', attributes: ['id', 'firstName', 'lastName', 'profilePictureUrl'] },
-        { model: models.User, as: 'recipient', attributes: ['id', 'firstName', 'lastName'] },
-        { model: models.CommunityReaction, as: 'reactions', attributes: ['userId', 'type'] }
-      ]
+      include: postInclude()
     });
 
     const hasMore = posts.length > safeLimit;
@@ -404,25 +422,19 @@ class CommunityService {
     // Kudos → recognise the recipient (points + notification).
     if (resolvedType === 'kudos' && post.toId && post.toId !== user.id) {
       await this._awardPoints(post.toId, POINTS.KUDOS_RECEIVED, 'community_kudos', post.id, `Kudos from ${fullName(user)}`);
-      await this._notify(NOTIFICATION_EVENTS.COMMUNITY_KUDOS, [post.toId], {
+      await this._notifyAboutPost(NOTIFICATION_EVENTS.COMMUNITY_KUDOS, [post.toId], post, {
         title: 'You got kudos',
         message: `${fullName(user)} gave you a shout-out.`,
-        actionUrl: '/mentee/community',
-        actionLabel: 'View',
-        relatedEntityType: 'community_post',
-        relatedEntityId: post.id
+        actionLabel: 'View'
       });
     }
 
     // @mentions.
     const toNotify = mentions.filter((id) => id !== user.id && id !== post.toId);
-    await this._notify(NOTIFICATION_EVENTS.COMMUNITY_MENTION, toNotify, {
+    await this._notifyAboutPost(NOTIFICATION_EVENTS.COMMUNITY_MENTION, toNotify, post, {
       title: `${fullName(user)} mentioned you`,
       message: post.title || post.body.slice(0, 140),
-      actionUrl: '/mentee/community',
-      actionLabel: 'View post',
-      relatedEntityType: 'community_post',
-      relatedEntityId: post.id
+      actionLabel: 'View post'
     });
 
     return post;
@@ -470,6 +482,15 @@ class CommunityService {
     return { reacted: true };
   }
 
+  /** One post, for a link that points at it rather than at the feed. */
+  async getPost(user, postId) {
+    const { ctx } = await this._loadPostWithAccess(user, postId);
+    const post = await models.CommunityPost.findOne({ where: { id: postId, deletedAt: null }, include: postInclude() });
+    if (!post) throw new NotFoundError('Post not found');
+    const { _toId, _authorId, ...rest } = this._mapPost(post, user.id);
+    return { ...rest, space: { type: ctx.type, id: ctx.id ?? post.scopeId ?? null, name: ctx.name } };
+  }
+
   // ── comments / threads ────────────────────────────────────────────────
   async listComments(user, postId) {
     const { post } = await this._loadPostWithAccess(user, postId);
@@ -511,13 +532,10 @@ class CommunityService {
     // Notify post author, the parent comment's author, and any mentions.
     const recipients = new Set([post.authorId, parent?.authorId, ...mentions].filter(Boolean));
     recipients.delete(user.id);
-    await this._notify(NOTIFICATION_EVENTS.COMMUNITY_REPLY, [...recipients], {
+    await this._notifyAboutPost(NOTIFICATION_EVENTS.COMMUNITY_REPLY, [...recipients], post, {
       title: `${fullName(user)} replied`,
       message: comment.body.slice(0, 140),
-      actionUrl: '/mentee/community',
-      actionLabel: 'View thread',
-      relatedEntityType: 'community_post',
-      relatedEntityId: post.id
+      actionLabel: 'View thread'
     });
 
     return comment;
@@ -559,13 +577,10 @@ class CommunityService {
 
     if (comment.authorId !== user.id) {
       await this._awardPoints(comment.authorId, POINTS.ANSWER_ACCEPTED, 'community_answer', comment.id, 'Answer accepted');
-      await this._notify(NOTIFICATION_EVENTS.COMMUNITY_ANSWER_ACCEPTED, [comment.authorId], {
+      await this._notifyAboutPost(NOTIFICATION_EVENTS.COMMUNITY_ANSWER_ACCEPTED, [comment.authorId], post, {
         title: 'Your answer was accepted',
         message: post.title || post.body.slice(0, 140),
-        actionUrl: '/mentee/community',
-        actionLabel: 'View question',
-        relatedEntityType: 'community_post',
-        relatedEntityId: post.id
+        actionLabel: 'View question'
       });
     }
     return { resolved: true, acceptedCommentId: comment.id };

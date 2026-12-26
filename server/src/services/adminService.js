@@ -246,7 +246,8 @@ class AdminService {
         actionUrl: '/mentor/clan-team',
         actionLabel: 'Open Clan Team',
         relatedEntityType: 'mentee_invited',
-        relatedEntityId: inviteId
+        relatedEntityId: inviteId,
+        clanId
       },
       // In-app only at invite time; the "joined" email follows on registration.
       channelOverrides: { email: false },

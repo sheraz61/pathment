@@ -510,6 +510,7 @@ class ClanRequestsService {
         actionLabel: 'See your mentees',
         relatedEntityType: 'clan_change_arrival',
         relatedEntityId: request.id,
+        clanId,
         emailSubject: `Pathment: ${who} has joined your clan`,
       },
       dedupe: { relatedEntityType: 'clan_change_arrival', relatedEntityId: request.id },
@@ -531,6 +532,7 @@ class ClanRequestsService {
         actionLabel: approved ? 'See your clan' : 'See the answer',
         relatedEntityType: 'clan_change_decided',
         relatedEntityId: request.id,
+        clanId: approved ? movedTo?.id || null : null,
         emailSubject: approved ? 'Pathment: your clan change was approved' : 'Pathment: about your clan change request',
       },
       dedupe: { relatedEntityType: 'clan_change_decided', relatedEntityId: request.id },
@@ -777,6 +779,8 @@ class ClanRequestsService {
         actionLabel: pending ? 'Respond' : 'Open Clan Team',
         relatedEntityType: 'cross_clan_assignment',
         relatedEntityId: assignment.id,
+        // A pending ask is not their clan yet, so there is nothing to switch to.
+        clanId: pending ? null : toClan.id,
         emailSubject: pending ? `Pathment: can you cover ${toClan.name}?` : `Pathment: you're covering ${toClan.name}`
       },
       dedupe: { relatedEntityType: 'cross_clan_assignment', relatedEntityId: assignment.id }

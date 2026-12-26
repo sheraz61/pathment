@@ -20,6 +20,7 @@ const serializeNotification = (notification) => {
     actionLabel: item.actionLabel,
     relatedEntityType: item.relatedEntityType,
     relatedEntityId: item.relatedEntityId,
+    clanId: item.clanId || null,
     readAt: item.readAt,
     sentAt: item.sentAt,
     emailSent: item.emailSent,
@@ -76,6 +77,7 @@ const broadcastMessage = (result) => {
       actionLabel: notification.actionLabel,
       relatedEntityType: notification.relatedEntityType,
       relatedEntityId: notification.relatedEntityId,
+      clanId: notification.clanId || null,
       createdAt: notification.createdAt,
       conversationId: result.conversationId
     });

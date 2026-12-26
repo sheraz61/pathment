@@ -6,8 +6,6 @@ import { toast } from 'sonner';
 import { messagingApi } from '@/lib/services/messaging-api';
 import { acquireSocket } from '@/lib/services/socket-client';
 import { qk, useApiQuery, STALE } from '@/lib/query';
-import { useClan } from '@/lib/context/ClanContext';
-import { roleFromPathname } from '@/lib/utils/notification-audience';
 
 export interface FeedNotification {
   id: string;
@@ -52,7 +50,6 @@ const isNonMessage = (n: { type?: string }) => n.type !== 'message';
 export function useNotificationFeed(userId: string | undefined) {
   const client = useQueryClient();
   const key = qk.messaging.notifications;
-  const { activeClanId, menteeActiveClanId } = useClan();
 
   const { data, loading, refetch } = useApiQuery<FeedNotification[]>({
     queryKey: key,
@@ -70,18 +67,14 @@ export function useNotificationFeed(userId: string | undefined) {
     if (!socket) return;
 
     const invalidate = () => client.invalidateQueries({ queryKey: key });
-    const onNew = (payload: { id?: string; type?: string; title?: string; message?: string; clanId?: string | null; silent?: boolean }) => {
+    const onNew = (payload: { id?: string; type?: string; title?: string; message?: string; silent?: boolean }) => {
       if ((payload?.type || 'message') === 'message') return;
-      const portal = typeof window !== 'undefined' ? roleFromPathname(window.location.pathname) : null;
-      const active = portal === 'mentee' ? menteeActiveClanId : (portal === 'mentor' ? activeClanId : null);
-      const scoped = Boolean(payload?.clanId);
-      const isActiveClan = !scoped || payload.clanId === active;
       // The navigation mounts a bell for the desktop sidebar AND one for the
       // mobile header (CSS hides one, both stay mounted), so every instance of
       // this hook hears the same event. A stable toast id makes the second call
       // update the first rather than stack another snackbar.
       // `silent` = the server knows this person caused it and was already told.
-      if (isActiveClan && payload?.title && !payload.silent) {
+      if (payload?.title && !payload.silent) {
         toast.message(payload.title, {
           id: `notification:${payload.id ?? `${payload.type ?? ''}|${payload.title}|${payload.message ?? ''}`}`,
         });
@@ -96,7 +89,7 @@ export function useNotificationFeed(userId: string | undefined) {
       socket.off('notification:new', onNew);
       socket.off('notification:unread-count', invalidate);
     };
-  }, [userId, client, key, activeClanId, menteeActiveClanId]);
+  }, [userId, client, key]);
 
   const patch = useCallback(
     (fn: (list: FeedNotification[]) => FeedNotification[]) =>

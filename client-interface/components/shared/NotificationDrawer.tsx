@@ -22,7 +22,7 @@ import {
   useNotificationFeed,
   toMessageText,
 } from "@/lib/hooks/shared/useNotificationFeed";
-import { useClan, ALL_CLANS } from "@/lib/context/ClanContext";
+import { useOpenNotification } from "@/lib/hooks/shared/useOpenNotification";
 import { logicalPathname, workspacePath } from "@/lib/services/workspace-scope";
 import { completionApi, type StandingRequest } from "@/lib/services/program-completion-api";
 import { useProgramCloseoutEnabled } from "@/lib/hooks/useProgramCloseoutEnabled";
@@ -88,7 +88,6 @@ export default function NotificationDrawer({
   const router = useRouter();
   const pathname = logicalPathname(usePathname());
   const { activeRole } = useAuth();
-  const { activeClanId, menteeActiveClanId } = useClan();
   const closeoutEnabled = useProgramCloseoutEnabled();
   const [isOpen, setIsOpen] = useState(false);
   const [filter, setFilter] = useState<"all" | "unread">("all");
@@ -113,21 +112,15 @@ export default function NotificationDrawer({
   const role: NotificationRole | null =
     (activeRole as NotificationRole) || roleFromPathname(pathname);
   const isAdminDrawer = role === "admin";
+  const openNotification = useOpenNotification(role);
   const roleScoped = useMemo(
     () => notifications.filter((n) => matchesRole(n.audience, role)),
     [notifications, role],
   );
-  const clanScoped = useMemo(() => {
-    const portalClan =
-      role === "mentee"
-        ? menteeActiveClanId
-        : role === "mentor"
-          ? activeClanId
-          : null;
-    if (!portalClan || portalClan === ALL_CLANS) return roleScoped;
-    return roleScoped.filter((n) => !n.clanId || n.clanId === portalClan);
-  }, [roleScoped, role, menteeActiveClanId, activeClanId]);
-  const scopedNotifications = showAllRoles ? notifications : clanScoped;
+  // Every clan of this role, whichever one the sidebar is on. Opening a row
+  // switches to its clan, and a request waiting in the other clan has to be
+  // seen from this one or nobody answers it.
+  const scopedNotifications = showAllRoles ? notifications : roleScoped;
   const visibleNotifications = scopedNotifications.filter(
     (notification) => filter === "all" || notification.status === "unread",
   );
@@ -159,8 +152,8 @@ export default function NotificationDrawer({
   const olderCount = allFeedNotifications.length - feedNotifications.length;
 
   const unreadCount = useMemo(
-    () => clanScoped.filter((item) => item.status === "unread").length,
-    [clanScoped],
+    () => roleScoped.filter((item) => item.status === "unread").length,
+    [roleScoped],
   );
   const hiddenOtherRoleCount = notifications.length - roleScoped.length;
 
@@ -211,10 +204,7 @@ export default function NotificationDrawer({
       return;
     }
     // Normal notification: open its link (if any) and mark as read.
-    if (notification.actionUrl) {
-      router.push(workspacePath(notification.actionUrl));
-      setIsOpen(false);
-    }
+    if (openNotification(notification)) setIsOpen(false);
     if (notification.status === "unread") {
       handleMarkRead(notification.id);
     }

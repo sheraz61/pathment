@@ -503,6 +503,7 @@ class PoolAutomationService {
           actionLabel: 'Open my dashboard',
           emailSubject: people.length === 1 ? `${people[0]} is joining ${name} soon` : `${people.length} new mentees are joining ${name} soon`,
           relatedEntityType: 'pool_incoming_mentees',
+          clanId,
           relatedEntityId: crypto.randomUUID(),
         },
       }).catch((e) => logger.warn('[pool-automation] mentor notice failed', { message: e.message }));

@@ -523,6 +523,7 @@ class QuizSessionService {
             actionLabel: 'Review quiz',
             relatedEntityType: 'task_submission',
             relatedEntityId: out.submissionId,
+            clanId: task.clanId || null,
           },
           dedupe: { relatedEntityType: 'quiz_submitted', relatedEntityId: out.submissionId },
         });

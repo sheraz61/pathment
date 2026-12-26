@@ -284,6 +284,7 @@ class MenteeTransferService {
         actionLabel: 'Review request',
         relatedEntityType: 'mentee_transfer',
         relatedEntityId: request.id,
+        clanId: toClan.id,
         emailSubject: `Pathment: can ${toClan.name} take ${who}?`,
       },
       // In-app always; the email only reaches someone who isn't already in the app.
@@ -425,6 +426,7 @@ class MenteeTransferService {
           actionLabel: 'Open Clan Team',
           relatedEntityType: 'mentee_transfer_decision',
           relatedEntityId: request.id,
+          clanId: request.fromClanId || null,
           emailSubject: `Pathment: your move request was ${verb}`,
         },
         emailOnlyIfOffline: true,
@@ -446,6 +448,7 @@ class MenteeTransferService {
           actionLabel: 'Open dashboard',
           relatedEntityType: 'mentee_transfer_moved',
           relatedEntityId: request.id,
+          clanId: request.toClanId || null,
           emailSubject: `Pathment: you’ve moved to ${toClanName}`,
         },
         dedupe: { relatedEntityType: 'mentee_transfer_moved', relatedEntityId: request.id },

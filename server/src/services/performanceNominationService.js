@@ -6,6 +6,7 @@ const authzService = require('./authzService');
 const certificateService = require('./certificateService');
 const notificationOrchestrator = require('./notificationOrchestrator');
 const { NOTIFICATION_EVENTS } = require('../config/notificationMatrix');
+const { byPortal } = require('./recipientPortals');
 const { VISIBLE_MEMBERSHIP_STATUSES } = require('../config/membership');
 const { PERMISSIONS: P } = require('../config/permissions');
 const logger = require('../utils/logger');
@@ -494,30 +495,29 @@ class PerformanceNominationService {
     try {
       const mentee = await models.User.findByPk(nomination.menteeId, { attributes: ['firstName', 'lastName'] });
       const name = mentee ? `${mentee.firstName} ${mentee.lastName}`.trim() : 'the mentee';
-      const recipients = [];
-      // The nominating mentor hears either way — they asked a question and
-      // deserve the answer.
-      if (nomination.nominatedBy) recipients.push({ userId: nomination.nominatedBy });
-      // The mentee only hears when they have won. Being told you were put
-      // forward and turned down is a worse outcome than never knowing.
-      if (nomination.status === 'awarded') recipients.push({ userId: nomination.menteeId });
-      if (!recipients.length) return;
-
-      await notificationOrchestrator.dispatch({
+      const awarded = nomination.status === 'awarded';
+      const tell = (userIds, link) => notificationOrchestrator.dispatch({
         eventKey: NOTIFICATION_EVENTS.TOP_PERFORMER_DECIDED,
-        recipients,
+        recipients: userIds.map((userId) => ({ userId })),
         payload: {
-          title: nomination.status === 'awarded'
-            ? `${name} is a top performer`
-            : `Decision on ${name}'s nomination`,
-          message: nomination.status === 'awarded'
-            ? `The award has been confirmed.`
-            : `The nomination was marked ${nomination.status}.`,
-          actionUrl: '/admin/top-performers',
-          actionLabel: 'See nominations',
-          relatedEntityType: 'PerformanceNomination'
+          title: awarded ? `${name} is a top performer` : `Decision on ${name}'s nomination`,
+          message: awarded ? 'The award has been confirmed.' : `The nomination was marked ${nomination.status}.`,
+          relatedEntityType: 'PerformanceNomination',
+          ...link,
         }
       });
+      // The nominating mentor hears either way — they asked a question and
+      // deserve the answer.
+      for (const { portal, userIds } of await byPortal([nomination.nominatedBy])) {
+        // eslint-disable-next-line no-await-in-loop
+        await tell(userIds, {
+          actionUrl: portal === 'admin' ? '/admin/top-performers' : '/mentor/top-performers',
+          actionLabel: 'See nominations',
+        });
+      }
+      // The mentee only hears when they have won. Being told you were put
+      // forward and turned down is a worse outcome than never knowing.
+      if (awarded) await tell([nomination.menteeId], { actionUrl: '/mentee/dashboard', actionLabel: 'Open my dashboard' });
     } catch (error) {
       logger.warn(`[topPerformer] decision notification failed: ${error.message}`);
     }

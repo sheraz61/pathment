@@ -699,6 +699,7 @@ class InterviewSessionService {
           actionLabel: 'Redo questions',
           relatedEntityType: 'task_submission',
           relatedEntityId: submissionId,
+          clanId: task.clanId || null,
         },
         dedupe: { relatedEntityType: 'interview_redo', relatedEntityId: submissionId },
       });
@@ -1015,6 +1016,7 @@ class InterviewSessionService {
             actionLabel: 'Review interview',
             relatedEntityType: 'task_submission',
             relatedEntityId: out.submissionId,
+            clanId: task.clanId || null,
           },
           dedupe: { relatedEntityType: 'interview_submitted', relatedEntityId: out.submissionId },
         });

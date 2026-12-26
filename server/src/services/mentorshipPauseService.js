@@ -551,6 +551,7 @@ class MentorshipPauseService {
             message: `Hey ${first}, your spot in ${clanName} is still here. One small step this week gets your momentum back - jump in whenever you're ready.`,
             actionUrl: '/mentee/tasks',
             actionLabel: 'Pick up where I left off',
+            clanId: m.clanId,
             emailSubject: `Your clan is waiting for you`,
             // Intentionally NO relatedEntityType/relatedEntityId: the orchestrator
             // dedupes (in-app) and builds the email idempotency key from those, so

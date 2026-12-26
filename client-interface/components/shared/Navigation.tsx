@@ -1,9 +1,9 @@
 'use client';
 import { matchesAdminTab } from '@/lib/config/adminWorkspaces';
 
-import React, { useState, useEffect } from 'react';
+import React, { Suspense, useState, useEffect } from 'react';
 import Link from 'next/link';
-import { usePathname, useRouter } from 'next/navigation';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useAuth } from '@/lib/context/AuthContext';
 import { UserRole } from '@/lib/types';
 import {
@@ -52,6 +52,22 @@ function isLinkActive(link: NavLink, pathname: string): boolean {
     return link.children.some((c) => pathname.startsWith(c.path));
   }
   return (link.activePaths ?? [link.path]).some((path) => matchesAdminTab(pathname, path));
+}
+
+/** The feedback drawer, which "your report was updated" also opens, with ?feedback=mine. */
+function FeedbackHost({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const router = useRouter();
+  const reports = useSearchParams().get('feedback') === 'mine';
+
+  const close = () => {
+    onClose();
+    if (!reports) return;
+    const url = new URL(window.location.href);
+    url.searchParams.delete('feedback');
+    router.replace(`${url.pathname}${url.search}`, { scroll: false });
+  };
+
+  return <FeedbackDrawer open={open || reports} onClose={close} startOn={reports ? 'mine' : 'send'} />;
 }
 
 export default function Navigation({ role }: NavigationProps) {
@@ -514,7 +530,9 @@ export default function Navigation({ role }: NavigationProps) {
   return (
     <>
       <CommandPalette role={role} />
-      <FeedbackDrawer open={feedbackOpen} onClose={() => setFeedbackOpen(false)} />
+      <Suspense fallback={null}>
+        <FeedbackHost open={feedbackOpen} onClose={() => setFeedbackOpen(false)} />
+      </Suspense>
       {/* Live-meeting join banner — appears for any role when an admin-hosted
           meeting they're invited to goes live. */}
       <LiveMeetingBanner />

@@ -33,7 +33,7 @@ const MAX = 10 * 1024 * 1024;
  * with an optional screenshot or short clip (the current page + browser are
  * captured automatically), and track your own reports + their status.
  */
-export function FeedbackDrawer({ open, onClose }: { open: boolean; onClose: () => void }) {
+export function FeedbackDrawer({ open, onClose, startOn = 'send' }: { open: boolean; onClose: () => void; startOn?: 'send' | 'mine' }) {
   const [tab, setTab] = useState<'send' | 'mine'>('send');
   const [type, setType] = useState<FeedbackType>('bug');
   const [title, setTitle] = useState('');
@@ -50,7 +50,7 @@ export function FeedbackDrawer({ open, onClose }: { open: boolean; onClose: () =
   }, []);
   useEffect(() => { if (open && tab === 'mine') loadMine(); }, [open, tab, loadMine]);
   // Reset the form whenever the drawer opens fresh.
-  useEffect(() => { if (open) { setTab('send'); setType('bug'); setTitle(''); setDescription(''); setFile(null); } }, [open]);
+  useEffect(() => { if (open) { setTab(startOn); setType('bug'); setTitle(''); setDescription(''); setFile(null); } }, [open, startOn]);
 
   const submit = async () => {
     if (!title.trim()) { toast.error('Add a short title.'); return; }

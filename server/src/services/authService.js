@@ -627,6 +627,7 @@ class AuthService {
         actionUrl: '/mentor/mentees',
         actionLabel: 'View mentees',
         relatedEntityType: 'new_mentee',
+        clanId: clan.id,
         relatedEntityId: mentee.id,
         emailSubject: `Pathment: ${menteeName} joined your clan`
       }

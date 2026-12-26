@@ -15,11 +15,11 @@ resolved + acceptedCommentId for Q&A, pinned). `CommunityComment` (threaded via 
 status open/reviewed/dismissed). See [DATABASE.md §12](../DATABASE.md). Migration 032.
 
 ## Backend
-- **`/api/community`** (auth; per-space access enforced by `communitySpaceService` from the user's memberships): `GET /spaces` (which spaces you can see), `/members`, `/people`, `/leaderboard`, `GET /feed`, `POST /upload`, posts CRUD + `:id/pin` + `:id/react`, comments (`:id/comments`, `:id/accept` answer), `POST /reports`, and moderation `GET /reports` + `PATCH /reports/:id` (`community.moderate`).
+- **`/api/community`** (auth; per-space access enforced by `communitySpaceService` from the user's memberships): `GET /spaces` (which spaces you can see), `/members`, `/people`, `/leaderboard`, `GET /feed`, `POST /upload`, posts CRUD (`GET /posts/:id` is one post, for a link to it) + `:id/pin` + `:id/react`, comments (`:id/comments`, `:id/accept` answer), `POST /reports`, and moderation `GET /reports` + `PATCH /reports/:id` (`community.moderate`).
 - A member only ever reads/writes spaces they belong to (clan/cohort/program), plus the global lounge.
 
 ## Frontend
-- **Mentor:** `/mentor/community`. **Mentee:** `/mentee/community`. **Admin:** `/admin/moderation` (review reports).
+- **Mentor:** `/mentor/community`. **Mentee:** `/mentee/community`. **Admin:** `/admin/moderation` (review reports). `?post=<id>` opens that post, which is what notifications link to.
 
 ## Role flows
 - **Mentee / Mentor:** pick a space (clan / cohort / program / global) → post a win, ask a question, share a resource, give **kudos** to someone, react to others. For questions, the asker (or a mentor) can **accept** an answer.

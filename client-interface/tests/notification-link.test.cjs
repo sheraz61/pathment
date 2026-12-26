@@ -85,29 +85,44 @@ function pages(dir = path.join(ROOT, 'app'), at = []) {
   });
 }
 
+/** Every page address written out in the server's services and workers. */
 function linksIn(dir) {
   return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     const file = path.join(dir, entry.name);
     if (entry.isDirectory()) return linksIn(file);
     if (!entry.name.endsWith('.js')) return [];
-    const source = fs.readFileSync(file, 'utf8');
-    // Everything from `actionUrl:` to the end of its line, which covers a
-    // choice between two links as well as a single one.
-    return [...source.matchAll(/actionUrl:([^\n]*(?:\n\s*[?:][^\n]*)*)/g)].flatMap(([, rest]) =>
-      [...rest.matchAll(/(['`])(\/[^'`]*)\1/g)].map(([, , url]) => ({ file: entry.name, url })));
+    // Expressions are blanked first, or a quote inside one ends the link early.
+    const source = fs.readFileSync(file, 'utf8').replace(/\$\{[^{}]*\}/g, '*');
+    return [...source.matchAll(/(['`])(\/(?:admin|mentor|mentee|programs|\*)\/[^'`\s]+)\1/g)].map(([, , url]) => url);
   });
 }
 
+const SERVER = path.join(ROOT, '..', 'server');
+const written = [...new Set(['services', 'workers'].flatMap((dir) => linksIn(path.join(SERVER, 'src', dir))))].sort();
+
 test('every link the server writes has a page', () => {
   const known = pages();
-  const found = linksIn(path.join(ROOT, '..', 'server', 'src', 'services'));
-  assert.ok(found.length > 80, `only ${found.length} links were read, so the search has stopped matching`);
+  assert.ok(written.length > 40, `only ${written.length} links were read, so the search has stopped matching`);
 
-  const dead = found.filter(({ url }) => {
-    // Nested templates inside ${} would split wrongly, so blank them first.
-    const parts = url.replace(/\$\{[^}]*\}/g, '*').split(/[?#]/)[0].split('/').filter(Boolean);
+  const dead = written.filter((url) => {
+    const parts = url.split(/[?#]/)[0].split('/').filter(Boolean);
     return !known.some((page) => page.length === parts.length
       && page.every((name, i) => name === parts[i] || name.startsWith('[') || (parts[i] === '*' && i === 0)));
   });
   assert.deepEqual(dead, []);
+});
+
+/**
+ * The phone app is another repository and cannot see this one. It keeps a copy
+ * of this list and fails its own tests when a link has no screen, so a new link
+ * has to be written down here and copied there.
+ */
+test('the list the phone app is checked against is up to date', () => {
+  const file = path.join(SERVER, 'contracts', 'notification-links.json');
+  if (process.env.UPDATE_NOTIFICATION_LINKS) fs.writeFileSync(file, `${JSON.stringify(written, null, 2)}\n`);
+  assert.deepEqual(
+    JSON.parse(fs.readFileSync(file, 'utf8')),
+    written,
+    'Run this test with UPDATE_NOTIFICATION_LINKS=1, then copy server/contracts/notification-links.json to contracts/ in pathment-mobile and run its tests.',
+  );
 });

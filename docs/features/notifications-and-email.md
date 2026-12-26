@@ -24,7 +24,7 @@ booleans), `quietHours`, `notificationFrequency`. See [DATABASE.md §8, §12](..
 
 ## Frontend
 - **Preferences:** shared `components/settings/NotificationPreferencesTab.tsx` (Settings → Notifications, all roles) - **role-aware** per-category email toggles + a master switch; only shows categories that role actually receives, with clear neutral labels. Backed by `lib/config/notificationCategories.ts`.
-- **Opening one:** `lib/hooks/shared/useOpenNotification.ts` switches the clan picker and pushes the link; `lib/utils/notification-link.ts` keeps old rows working after a page moves. The bell lists every clan of the current role. `tests/notification-link.test.cjs` fails when the server writes a link that has no page.
+- **Opening one:** `lib/hooks/shared/useOpenNotification.ts` switches the clan picker and pushes the link; `lib/utils/notification-link.ts` keeps old rows working after a page moves. The bell lists every clan of the current role. `tests/notification-link.test.cjs` fails when the server writes a link that has no page. Every link is listed in `server/contracts/notification-links.json`, which the phone app keeps a copy of: after adding one, run that test with `UPDATE_NOTIFICATION_LINKS=1` and copy the file to `contracts/` in `pathment-mobile`.
 - **Notification center:** `components/shared/notifications/NotificationsPage.tsx` + the bell drawer - the feed of received notifications (mark read, delete), live via socket.
 
 ## Role flows

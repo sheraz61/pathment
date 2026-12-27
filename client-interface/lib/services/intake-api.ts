@@ -1,3 +1,4 @@
+import type { AnswerMarks, GivenAnswer, MarkedQuestion } from '@/lib/assessments/marking';
 import { apiClient } from './api-client';
 
 /** What approving a selection's levels does (or would do, on a dry run). */
@@ -58,6 +59,29 @@ export const cohortApi = {
 };
 
 /** Applications - intake records inside a cohort. Admin-only. */
+export interface ReviewSubmissionRow {
+  id: string;
+  assessmentId: string;
+  status: string;
+  answers: Record<string, GivenAnswer>;
+  marks: AnswerMarks;
+  aiDraft?: { overall?: number | null; summary?: string | null; perQuestion?: Record<string, { suggestedPoints?: number; note?: string | null }> } | null;
+  autoScore?: number | string | null;
+  totalScore?: number | string | null;
+  maxScore?: number | string | null;
+  startedAt?: string | null;
+  submittedAt?: string | null;
+  application: { id: string; firstName?: string | null; lastName?: string | null; email: string; status: string; level?: string | null };
+}
+export interface CohortReview {
+  cohort: { id: string; name: string; passThreshold: number | null };
+  assessments: { id: string; title: string; proctored?: boolean; questions: MarkedQuestion[] }[];
+  submissions: ReviewSubmissionRow[];
+  /** Attempts still going, which can't be marked yet. */
+  running: number;
+}
+export interface MarkResult { id: string; marks: AnswerMarks; left: number; status: string; totalScore: number | string | null }
+
 /** What removing an applicant from the intake would undo. */
 export interface RemovalPreview {
   application: { id: string; status: string; email: string; name: string };
@@ -94,6 +118,11 @@ export const applicationApi = {
   /** Set/override the manual + total score for an assessment submission. */
   gradeSubmission: (submissionId: string, data: { manualScore?: number; totalScore?: number }) =>
     apiClient.post(`/intake/assessment-submissions/${submissionId}/grade`, data),
+  /** Every submission in the intake with its answers and marks, and the papers they sat. */
+  review: (cohortId: string) => apiClient.get<{ data: CohortReview }>(`/intake/cohorts/${cohortId}/review`).then((r) => r.data),
+  /** Save one answer's points and/or private note. The last mark writes the final score. */
+  markAnswer: (submissionId: string, questionId: string, data: { points?: number; note?: string }) =>
+    apiClient.put<{ data: MarkResult }>(`/intake/assessment-submissions/${submissionId}/marks/${questionId}`, data).then((r) => r.data),
   /** Bulk import header→value rows parsed client-side from a CSV. `allowExceed`
    *  overrides the cohort's application cap (skips it). */
   import: (cohortId: string, rows: Record<string, string>[], allowExceed = false) =>

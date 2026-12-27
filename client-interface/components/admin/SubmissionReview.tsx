@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, type ReactNode } from 'react';
+import Link from 'next/link';
 import { toast } from 'sonner';
 import { Check, ChevronDown, Clock, Download, ExternalLink, Loader2, Minus, PenLine, Sparkles, X } from 'lucide-react';
 import { CodeEditor } from '@/components/shared/CodeEditor';
@@ -9,7 +10,7 @@ import { ProctorSummary } from '@/components/proctoring/ProctorSummary';
 import { useConfirm } from '@/lib/context/ConfirmContext';
 import { applicationApi } from '@/lib/services/intake-api';
 import { extractApiErrorMessage } from '@/lib/utils/api-error';
-import { AUTO_MARKED, markingSummary, markOf, type GivenAnswer, type MarkedQuestion, type MarkState } from '@/lib/assessments/marking';
+import { AUTO_MARKED, markingSummary, markOf, type AnswerMarks, type GivenAnswer, type MarkedQuestion, type MarkState } from '@/lib/assessments/marking';
 import { promptPlain } from '@/lib/assessments/prompt';
 import { TYPED_REASON_TEXT, type TypedReason } from '@/lib/assessments/recorded';
 
@@ -25,6 +26,7 @@ export interface ReviewSubmission {
   startedAt?: string | null;
   submittedAt?: string | null;
   aiDraft?: { overall?: number | null; summary?: string; perQuestion?: Record<string, { suggestedPoints?: number; note?: string }> } | null;
+  marks?: AnswerMarks | null;
   proctor?: Parameters<typeof ProctorSummary>[0]['proctor'] | null;
 }
 
@@ -74,7 +76,7 @@ function Choices({ q, a }: { q: MarkedQuestion; a: GivenAnswer }) {
   );
 }
 
-function Answer({ q, a }: { q: MarkedQuestion; a: GivenAnswer }) {
+export function Answer({ q, a }: { q: MarkedQuestion; a: GivenAnswer }) {
   if (AUTO_MARKED.includes(q.type)) return <Choices q={q} a={a} />;
   const text = 'whitespace-pre-wrap break-words rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-3 text-sm leading-relaxed text-slate-800 dark:bg-white/5';
   if (a.videoUrl) {
@@ -116,7 +118,7 @@ function Answer({ q, a }: { q: MarkedQuestion; a: GivenAnswer }) {
 }
 
 /** One applicant's assessment, read and scored by staff. */
-export function SubmissionReview({ assessment, submission, onChanged }: { assessment: ReviewAssessment; submission: ReviewSubmission; onChanged?: () => void }) {
+export function SubmissionReview({ assessment, submission, onChanged, reviewHref }: { assessment: ReviewAssessment; submission: ReviewSubmission; onChanged?: () => void; reviewHref?: string }) {
   const confirm = useConfirm();
   const [deleting, setDeleting] = useState(false);
   const [total, setTotal] = useState(submission.totalScore != null ? num(submission.totalScore) : '');
@@ -200,6 +202,11 @@ export function SubmissionReview({ assessment, submission, onChanged }: { assess
           <Tile label="Points you give" value={num(sum.reviewMax)} note={sum.reviewCount ? `${sum.reviewCount} answer${sum.reviewCount === 1 ? '' : 's'} to read` : 'Nothing to read'} />
           <Tile label="Final score" value={submission.totalScore != null ? num(submission.totalScore) : 'Not yet'} of={submission.totalScore != null ? num(max) : undefined} note={submission.totalScore != null ? 'Saved' : `Out of ${num(max)}`} />
         </div>
+        {reviewHref && !running && (
+          <Link href={reviewHref} className="mt-3 inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-brand-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-brand-700">
+            <PenLine className="h-4 w-4" />{submission.totalScore != null ? 'Open the review screen' : 'Review and mark these answers'}
+          </Link>
+        )}
         {ai && ai.overall != null && (
           <div className="mt-3 rounded-lg border border-violet-200 bg-violet-50 px-3.5 py-2.5 dark:border-violet-500/30 dark:bg-violet-500/10">
             <p className="inline-flex items-center gap-1.5 text-sm font-medium text-violet-800 dark:text-violet-200"><Sparkles className="h-4 w-4" />AI overall fit: {ai.overall}/100</p>
@@ -243,7 +250,7 @@ export function SubmissionReview({ assessment, submission, onChanged }: { assess
                   </span>
                   {per && <span className="shrink-0 rounded-full bg-violet-100 px-2 py-0.5 text-xs font-medium text-violet-700 dark:bg-violet-500/20 dark:text-violet-200">AI {num(per.suggestedPoints)}/{points}</span>}
                   <span className="shrink-0 text-xs tabular-nums text-slate-500">
-                    {mark === 'review' ? `${points} pts` : `${mark === 'right' ? points : 0}/${points}`}
+                    {mark === 'review' ? (submission.marks?.[q.id]?.points != null ? `${num(submission.marks[q.id].points)}/${points}` : `${points} pts`) : `${mark === 'right' ? points : 0}/${points}`}
                   </span>
                   <ChevronDown className={`h-4 w-4 shrink-0 text-slate-400 transition-transform ${isOpen ? 'rotate-180' : ''}`} />
                 </button>

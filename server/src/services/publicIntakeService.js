@@ -587,6 +587,8 @@ class PublicIntakeService {
       maxScore,
       // If nothing needs a human, the auto score is final.
       totalScore: hasManual ? null : autoScore,
+      // Any marks were for the answers these replace.
+      marks: null,
       status: 'submitted',
       submittedAt: now,
       submissionCount

@@ -41,6 +41,13 @@ placement. See migration 031/043.
   (`notificationOrchestrator.sendProgramAcceptedEmail`) instead of "set up your account"; opening
   it while signed in places them (`authService.acceptRegistrationInvite`).
 - MCQ/multi-select auto-grade; text/file/link need manual grading; `assessmentScore` mirrors onto the application.
+- **Marking** happens at `/admin/cohorts/[id]/review` (by person, or one question across everybody):
+  `GET /cohorts/:id/review` and `PUT /assessment-submissions/:id/marks/:questionId`
+  (`submissionReviewService`). Each mark and private note is saved at once in
+  `assessment_submissions.marks` (migration 179), under a row lock. The final score is written only
+  when every answered question has points; a total saved another way stays until then. A blank answer
+  earns 0 without a mark. AI points are suggestions, and applying them in bulk keeps any mark a person
+  gave. Loading the screen also closes attempts whose clock ran out and that nobody came back to.
 - Levels: `selfSelectedLevel` is what the applicant picked and never changes; `level` is what they
   are treated as and is overwritten by the automatic review; `recommendedLevel` is the review's own
   answer. The review is decided on the self-selected value, never on its own previous output, and it

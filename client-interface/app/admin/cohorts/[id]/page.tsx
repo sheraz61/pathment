@@ -9,7 +9,7 @@ import {
   ArrowLeft, Upload, Loader2, X, CheckCircle2, XCircle,
   Mail, Phone, Check, Link2, Copy, Power, ClipboardCheck, Pencil, Eye, CopyPlus, FormInput, Plus, Bot,
   Trash2, CalendarRange, Layers, RefreshCw, CheckSquare, Square, Search, Settings, ChevronDown, Columns3,
-  FileText, Send, AlertTriangle, type LucideIcon,
+  FileText, Send, AlertTriangle, PenLine, type LucideIcon,
 } from 'lucide-react';
 import {
   useCohortApplications,
@@ -263,9 +263,12 @@ function ApplicationDrawer({
               <button onClick={() => setRejecting(true)} disabled={busy} className="inline-flex items-center gap-1.5 px-4 py-2 text-sm border border-rose-200 text-rose-700 hover:bg-rose-50 rounded-lg">
                 <XCircle className="w-4 h-4" /> Reject
               </button>
-              <button onClick={() => run(() => onAccept(app.id))} disabled={busy} className="inline-flex items-center gap-1.5 px-4 py-2 text-sm bg-brand-600 hover:bg-brand-700 text-white rounded-lg">
+              {/* A paper nobody has scored yet: reading it comes before inviting them. */}
+              {submittedAlready && detail.submission.totalScore == null ? (
+                <Link href={reviewPath(app.cohortId, app.id)} className="inline-flex items-center gap-1.5 px-4 py-2 text-sm bg-brand-600 hover:bg-brand-700 text-white rounded-lg"><PenLine className="w-4 h-4" /> Review answers</Link>
+              ) : <button onClick={() => run(() => onAccept(app.id))} disabled={busy} className="inline-flex items-center gap-1.5 px-4 py-2 text-sm bg-brand-600 hover:bg-brand-700 text-white rounded-lg">
                 {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />} Accept & invite
-              </button>
+              </button>}
             </div>
           )}
         </div>
@@ -380,7 +383,7 @@ function ApplicationDrawer({
 
           {/* What they did in the assessment comes before what they wrote on the form. */}
           {detail?.submission && detail?.assessment && (
-            <SubmissionReview key={detail.submission.id} assessment={detail.assessment} submission={detail.submission} onChanged={() => { reloadDetail(); onUpdated?.(); }} />
+            <SubmissionReview key={detail.submission.id} reviewHref={reviewPath(app.cohortId, app.id)} assessment={detail.assessment} submission={detail.submission} onChanged={() => { reloadDetail(); onUpdated?.(); }} />
           )}
 
           {/* Intake answers */}
@@ -1107,6 +1110,11 @@ function PassThresholdControl({ cohortId, value, onSaved }: { cohortId: string; 
   );
 }
 
+/** Marking their answers, one by one, on a page of its own. */
+const reviewPath = (cohortId: string, applicationId?: string) => workspacePath(`/admin/cohorts/${cohortId}/review${applicationId ? `?application=${applicationId}` : ''}`);
+/** There is a paper to read: handed in, and still in the intake. */
+const isSubmitted = (a: Application) => a.maxScore != null && !['assessment_sent', 'in_progress'].includes(a.stage || '') && !['removed', 'withdrawn'].includes(a.status);
+
 export default function CohortReviewPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
   const {
@@ -1219,6 +1227,8 @@ export default function CohortReviewPage({ params }: { params: Promise<{ id: str
     const levelMismatch = applications.filter((a) => a.recommendedLevel && a.recommendedLevel !== a.level).length;
     return { total: applications.length, scored, submitted, awaiting, passed, accepted, levelMismatch };
   }, [applications, passThreshold]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const toScoreCount = applications.filter((a) => isSubmitted(a) && a.stage === 'submitted').length;
 
   // Paginate the filtered view — 305 rows in one DOM table is needlessly heavy.
   const PAGE_SIZE = 25;
@@ -1627,6 +1637,11 @@ export default function CohortReviewPage({ params }: { params: Promise<{ id: str
               <CheckSquare className="w-3.5 h-3.5" /> Select passed
             </button>
           )}
+          {applications.some(isSubmitted) && (
+            <Link href={reviewPath(id)} className="inline-flex items-center gap-1.5 rounded-lg bg-brand-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-brand-700">
+              <PenLine className="w-3.5 h-3.5" /> Review answers{toScoreCount ? ` (${toScoreCount})` : ''}
+            </Link>
+          )}
           <PassThresholdControl cohortId={id} value={passThreshold} onSaved={refetch} />
           {/* Selected applicants → each gets their level's assessment by email. */}
           <SendAssessmentButton cohortId={id} applicationIds={[...selected]} onDone={() => { setSelected(new Set()); refetch(); }} />
@@ -1792,7 +1807,9 @@ export default function CohortReviewPage({ params }: { params: Promise<{ id: str
                     <td key={c.key} className="px-4 py-3 text-slate-600 max-w-xs">{renderCell(a, c.key)}</td>
                   ))}
                   <td className="px-4 py-3 text-right">
-                    <span className="text-brand-600 text-xs font-medium">Review</span>
+                    {isSubmitted(a)
+                      ? <Link href={reviewPath(id, a.id)} onClick={(e) => e.stopPropagation()} className="whitespace-nowrap text-brand-600 text-xs font-medium hover:underline">Review answers</Link>
+                      : <span className="text-brand-600 text-xs font-medium">Open</span>}
                   </td>
                 </tr>
                 );

@@ -51,6 +51,8 @@ router.post('/applications/:id/reject', ...adminOnly, intakeController.rejectApp
 // Take an applicant out of the intake at any stage (pools, invite, programme undone; who/why kept).
 router.get('/applications/:id/removal', ...adminOnly, intakeController.previewApplicationRemoval);
 router.post('/applications/:id/remove', ...adminOnly, intakeController.removeApplication);
+router.get('/cohorts/:id/review', ...adminOnly, intakeController.getCohortReview);
+router.put('/assessment-submissions/:submissionId/marks/:questionId', ...adminOnly, intakeController.markAnswer);
 router.post('/assessment-submissions/:submissionId/grade', ...adminOnly, intakeController.gradeAssessmentSubmission);
 router.delete('/assessment-submissions/:submissionId/snapshots', ...adminOnly, intakeController.deleteAssessmentSnapshots);
 router.post('/assessment-submissions/:submissionId/ai-grade', ...adminOnly, intakeController.aiGradeSubmission);

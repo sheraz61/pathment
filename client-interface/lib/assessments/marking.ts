@@ -44,6 +44,21 @@ export function markOf(q: MarkedQuestion, a: GivenAnswer = {}): MarkState {
   return [a.text, a.link, a.fileUrl, a.videoUrl].some((v) => v?.trim()) ? 'review' : 'blank';
 }
 
+/** What a reviewer gave one answer. `note` is for staff only. */
+export interface AnswerMark { points?: number | null; note?: string | null; by?: string | null; at?: string }
+export type AnswerMarks = Record<string, AnswerMark>;
+
+/** A person has to mark this answer: it isn't marked by itself, carries points, and something was given. */
+export const needsMark = (q: MarkedQuestion, a?: GivenAnswer) => !AUTO_MARKED.includes(q.type) && (Number(q.points) || 0) > 0 && markOf(q, a) === 'review';
+
+/** How far the marking of one submission is. `total` is what the marks add up to so far. */
+export function markingProgress(questions: MarkedQuestion[], answers: Record<string, GivenAnswer>, marks: AnswerMarks, autoScore: number) {
+  const needed = questions.filter((q) => needsMark(q, answers[q.id]));
+  const left = needed.filter((q) => marks[q.id]?.points == null);
+  const given = needed.reduce((sum, q) => sum + (Number(marks[q.id]?.points) || 0), 0);
+  return { needed, left, given, total: autoScore + given };
+}
+
 export interface MarkingSummary {
   /** Points marked by themselves: earned (the server's figure) and available. */
   autoMax: number;

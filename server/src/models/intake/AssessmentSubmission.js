@@ -70,6 +70,13 @@ module.exports = (sequelize, DataTypes) => {
       type: DataTypes.UUID,
       field: 'graded_by'
     },
+    // What a reviewer gave each answer: { [questionId]: { points, note, by, at } }.
+    // Private to staff. The total is written once every answer has points
+    // (submissionReviewService).
+    marks: {
+      type: DataTypes.JSONB,
+      allowNull: true
+    },
     // AI grading result — a SUGGESTION the admin reviews, never the final score.
     // { perQuestion: { [questionId]: { score, note } }, overall, summary, model, at }
     // When they began (a timed attempt's clock) and the proctoring record.

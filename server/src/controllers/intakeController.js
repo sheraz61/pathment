@@ -3,6 +3,7 @@ const { successResponse } = require('../utils/responses');
 const cohortIntakeService = require('../services/cohortIntakeService');
 const applicationService = require('../services/applicationService');
 const assessmentService = require('../services/assessmentService');
+const submissionReviewService = require('../services/submissionReviewService');
 const intakeExportService = require('../services/intakeExportService');
 const levelRecommendationService = require('../services/levelRecommendationService');
 const { models } = require('../db');
@@ -109,6 +110,17 @@ const gradeAssessmentSubmission = catchAsync(async (req, res) => {
     req.user.id
   );
   res.status(200).json(successResponse('Submission graded', { submission }));
+});
+
+const getCohortReview = catchAsync(async (req, res) => {
+  const review = await submissionReviewService.forCohort(req.params.id);
+  res.status(200).json(successResponse('Submissions to review', review));
+});
+
+const markAnswer = catchAsync(async (req, res) => {
+  const { points, note } = req.body || {};
+  const result = await submissionReviewService.mark(req.params.submissionId, req.params.questionId, { points, note }, req.user.id);
+  res.status(200).json(successResponse('Mark saved', result));
 });
 
 const deleteAssessmentSnapshots = catchAsync(async (req, res) => {
@@ -440,6 +452,8 @@ module.exports = {
   listApplications,
   getApplication,
   gradeAssessmentSubmission,
+  getCohortReview,
+  markAnswer,
   importApplications,
   createApplication,
   updateApplication,

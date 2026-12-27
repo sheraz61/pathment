@@ -681,7 +681,7 @@ class AssessmentService {
   /**
    * Commit the AI's suggested per-question points to the REAL score (the admin's
    * explicit "apply" action): total = autoScore + Σ suggested points for the
-   * AI-graded questions. Marks the submission graded and mirrors onto the
+   * AI-graded questions, keeping any mark a person already gave. Marks the submission graded and mirrors onto the
    * application — same write path as a manual grade.
    */
   async applyAiScores(submissionId, gradedBy) {
@@ -689,7 +689,11 @@ class AssessmentService {
     if (!submission) throw new NotFoundError('Submission not found');
     const draft = submission.aiDraft;
     if (!draft || !draft.perQuestion) throw new ValidationError('No AI scores to apply. Run AI scoring first');
-    const aiPoints = Object.values(draft.perQuestion).reduce((s, r) => s + (Number(r.suggestedPoints) || 0), 0);
+    // A mark a person already gave an answer stands; the AI fills in the rest.
+    const points = {};
+    for (const [id, r] of Object.entries(draft.perQuestion)) points[id] = Number(r.suggestedPoints) || 0;
+    for (const [id, m] of Object.entries(submission.marks || {})) if (m?.points != null) points[id] = Number(m.points);
+    const aiPoints = Object.values(points).reduce((s, p) => s + p, 0);
     const total = Number(submission.autoScore || 0) + aiPoints;
     return this.gradeSubmission(submissionId, { manualScore: aiPoints, totalScore: total }, gradedBy);
   }

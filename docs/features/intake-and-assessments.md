@@ -41,7 +41,8 @@ placement. See migration 031/043.
   (`notificationOrchestrator.sendProgramAcceptedEmail`) instead of "set up your account"; opening
   it while signed in places them (`authService.acceptRegistrationInvite`).
 - MCQ/multi-select auto-grade; text/file/link need manual grading; `assessmentScore` mirrors onto the application.
-- **Marking** happens at `/admin/cohorts/[id]/review` (by person, or one question across everybody):
+- **Marking** happens at `/admin/cohorts/[id]/review` (by person, or one question across everybody)
+  and on the Assessment tab of the applicant card; both save through `useMarkSaver`:
   `GET /cohorts/:id/review` and `PUT /assessment-submissions/:id/marks/:questionId`
   (`submissionReviewService`). Each mark and private note is saved at once in
   `assessment_submissions.marks` (migration 179), under a row lock. The final score is written only

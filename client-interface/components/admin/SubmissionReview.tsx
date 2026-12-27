@@ -6,11 +6,12 @@ import { toast } from 'sonner';
 import { Check, ChevronDown, Clock, Download, ExternalLink, Loader2, Minus, PenLine, Sparkles, X } from 'lucide-react';
 import { CodeEditor } from '@/components/shared/CodeEditor';
 import { QuestionText } from '@/components/shared/QuestionText';
+import { MarkPad } from '@/components/admin/MarkPad';
 import { ProctorSummary } from '@/components/proctoring/ProctorSummary';
 import { useConfirm } from '@/lib/context/ConfirmContext';
 import { applicationApi } from '@/lib/services/intake-api';
 import { extractApiErrorMessage } from '@/lib/utils/api-error';
-import { AUTO_MARKED, markingSummary, markOf, type AnswerMarks, type GivenAnswer, type MarkedQuestion, type MarkState } from '@/lib/assessments/marking';
+import { AUTO_MARKED, markingProgress, markingSummary, markOf, needsMark, type AnswerMarks, type GivenAnswer, type MarkedQuestion, type MarkState } from '@/lib/assessments/marking';
 import { promptPlain } from '@/lib/assessments/prompt';
 import { TYPED_REASON_TEXT, type TypedReason } from '@/lib/assessments/recorded';
 
@@ -37,7 +38,7 @@ const when = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyl
 const MARK: Record<MarkState, { icon: ReactNode; badge: string; label: string }> = {
   right: { icon: <Check className="h-4 w-4" />, badge: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300', label: 'Correct' },
   wrong: { icon: <X className="h-4 w-4" />, badge: 'bg-rose-100 text-rose-700 dark:bg-rose-500/20 dark:text-rose-300', label: 'Wrong' },
-  review: { icon: <PenLine className="h-3.5 w-3.5" />, badge: 'bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-200', label: 'To review' },
+  review: { icon: <PenLine className="h-3.5 w-3.5" />, badge: 'bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-200', label: 'To mark' },
   blank: { icon: <Minus className="h-4 w-4" />, badge: 'bg-slate-100 text-slate-500 dark:bg-white/10', label: 'No answer' },
 };
 
@@ -117,45 +118,11 @@ export function Answer({ q, a }: { q: MarkedQuestion; a: GivenAnswer }) {
   return <p className="text-sm text-slate-500">{q.type === 'audio' ? 'No recording was made.' : q.type === 'video' ? 'No video was made.' : 'Nothing was written.'}</p>;
 }
 
-/** One applicant's assessment, read and scored by staff. */
-export function SubmissionReview({ assessment, submission, onChanged, reviewHref }: { assessment: ReviewAssessment; submission: ReviewSubmission; onChanged?: () => void; reviewHref?: string }) {
+/** What the camera and the page recorded while they answered. */
+export function SubmissionProctoring({ submission, onChanged }: { submission: ReviewSubmission; onChanged?: () => void }) {
   const confirm = useConfirm();
   const [deleting, setDeleting] = useState(false);
-  const [total, setTotal] = useState(submission.totalScore != null ? num(submission.totalScore) : '');
-  // Applying the AI's scores changes the saved total under this box.
-  const [savedTotal, setSavedTotal] = useState(submission.totalScore);
-  if (savedTotal !== submission.totalScore) { setSavedTotal(submission.totalScore); setTotal(submission.totalScore != null ? num(submission.totalScore) : ''); }
-  const [busy, setBusy] = useState<'save' | 'ai' | 'apply' | null>(null);
-
-  const questions = [...(assessment.questions || [])].sort((a, b) => a.position - b.position);
-  const answers = submission.answers || {};
-  const sum = markingSummary(questions, answers);
-  const marks = new Map(questions.map((q) => [q.id, markOf(q, answers[q.id])]));
   const running = submission.status === 'in_progress';
-  const auto = Number(submission.autoScore) || 0;
-  const max = Number(submission.maxScore) || sum.autoMax + sum.reviewMax;
-  const ai = submission.aiDraft || null;
-  const hasAi = !!(ai?.perQuestion && Object.keys(ai.perQuestion).length);
-  const wrong = questions.filter((q) => marks.get(q.id) === 'wrong').length;
-
-  const [show, setShow] = useState<'all' | MarkState>('all');
-  // Open to begin with: what a person has to read. The rest is a line each.
-  const [open, setOpen] = useState<Set<string>>(() => new Set(questions.filter((q) => marks.get(q.id) === 'review').map((q) => q.id)));
-  const toggle = (id: string) => setOpen((cur) => { const next = new Set(cur); if (!next.delete(id)) next.add(id); return next; });
-  const shown = questions.map((q, i) => ({ q, n: i + 1 })).filter(({ q }) => show === 'all' || marks.get(q.id) === show);
-  const allOpen = shown.length > 0 && shown.every(({ q }) => open.has(q.id));
-  const sectionOf = (q: MarkedQuestion) => (typeof q.config?.section === 'string' ? q.config.section : '');
-
-  const minutes = submission.startedAt && submission.submittedAt && !running
-    ? Math.max(1, Math.round((new Date(submission.submittedAt).getTime() - new Date(submission.startedAt).getTime()) / 60000)) : null;
-
-  const act = async (kind: 'save' | 'ai' | 'apply', run: () => Promise<unknown>, done: string, failed: string) => {
-    setBusy(kind);
-    try { await run(); toast.success(done); onChanged?.(); } catch (e) { toast.error(extractApiErrorMessage(e, failed)); } finally { setBusy(null); }
-  };
-  const score = Number(total);
-  const scoreError = total !== '' && (!Number.isFinite(score) || score < 0 || (max > 0 && score > max)) ? `Enter a score from 0 to ${num(max)}` : null;
-
   const deletePictures = async () => {
     const ok = await confirm({
       title: 'Delete proctoring images?',
@@ -172,9 +139,63 @@ export function SubmissionReview({ assessment, submission, onChanged, reviewHref
     } catch (e) { toast.error(extractApiErrorMessage(e, 'Could not delete the images')); } finally { setDeleting(false); }
   };
 
+  if (!submission.proctor) return <p className="text-sm text-slate-500">Nothing was recorded.</p>;
+  return <ProctorSummary proctor={submission.proctor} screenRequired submitted={!running} canDelete={!running} deleting={deleting} onDelete={deletePictures} />;
+}
+
+/** One applicant's assessment, read and marked by staff. */
+export function SubmissionReview({ assessment, submission, onChanged, onMark, saving, reviewHref }: {
+  assessment: ReviewAssessment;
+  submission: ReviewSubmission;
+  onChanged?: () => void;
+  /** Give one answer its points and/or a private note. */
+  onMark: (questionId: string, data: { points?: number; note?: string }) => void;
+  saving?: boolean;
+  reviewHref?: string;
+}) {
+  const [total, setTotal] = useState(submission.totalScore != null ? num(submission.totalScore) : '');
+  // Applying the AI's scores changes the saved total under this box.
+  const [savedTotal, setSavedTotal] = useState(submission.totalScore);
+  if (savedTotal !== submission.totalScore) { setSavedTotal(submission.totalScore); setTotal(submission.totalScore != null ? num(submission.totalScore) : ''); }
+  const [busy, setBusy] = useState<'save' | 'ai' | 'apply' | null>(null);
+
+  const questions = [...(assessment.questions || [])].sort((a, b) => a.position - b.position);
+  const answers = submission.answers || {};
+  const sum = markingSummary(questions, answers);
+  const states = new Map(questions.map((q) => [q.id, markOf(q, answers[q.id])]));
+  const running = submission.status === 'in_progress';
+  const auto = Number(submission.autoScore) || 0;
+  const marks = submission.marks || {};
+  const p = markingProgress(questions, answers, marks, auto);
+  const scored = submission.totalScore != null;
+  // A total set by hand or by the AI, which the marks don't add up to (yet).
+  const otherTotal = scored && p.needed.length > 0 && (p.left.length > 0 || Number(submission.totalScore) !== p.total);
+  const max = Number(submission.maxScore) || sum.autoMax + sum.reviewMax;
+  const ai = submission.aiDraft || null;
+  const hasAi = !!(ai?.perQuestion && Object.keys(ai.perQuestion).length);
+  const wrong = questions.filter((q) => states.get(q.id) === 'wrong').length;
+
+  const [show, setShow] = useState<'all' | MarkState>(p.needed.length && !running ? 'review' : 'all');
+  // Open to begin with: what a person has to read. The rest is a line each.
+  const [open, setOpen] = useState<Set<string>>(() => new Set(questions.filter((q) => states.get(q.id) === 'review').map((q) => q.id)));
+  const toggle = (id: string) => setOpen((cur) => { const next = new Set(cur); if (!next.delete(id)) next.add(id); return next; });
+  const shown = questions.map((q, i) => ({ q, n: i + 1 })).filter(({ q }) => show === 'all' || states.get(q.id) === show);
+  const allOpen = shown.length > 0 && shown.every(({ q }) => open.has(q.id));
+  const sectionOf = (q: MarkedQuestion) => (typeof q.config?.section === 'string' ? q.config.section : '');
+
+  const minutes = submission.startedAt && submission.submittedAt && !running
+    ? Math.max(1, Math.round((new Date(submission.submittedAt).getTime() - new Date(submission.startedAt).getTime()) / 60000)) : null;
+
+  const act = async (kind: 'save' | 'ai' | 'apply', run: () => Promise<unknown>, done: string, failed: string) => {
+    setBusy(kind);
+    try { await run(); toast.success(done); onChanged?.(); } catch (e) { toast.error(extractApiErrorMessage(e, failed)); } finally { setBusy(null); }
+  };
+  const score = Number(total);
+  const scoreError = total !== '' && (!Number.isFinite(score) || score < 0 || (max > 0 && score > max)) ? `Enter a score from 0 to ${num(max)}` : null;
+
   const filters: { key: 'all' | MarkState; label: string; count: number }[] = [
+    { key: 'review', label: 'You mark', count: [...states.values()].filter((m) => m === 'review').length },
     { key: 'all', label: 'All', count: questions.length },
-    { key: 'review', label: 'To review', count: [...marks.values()].filter((m) => m === 'review').length },
     { key: 'wrong', label: 'Wrong', count: wrong },
     { key: 'right', label: 'Correct', count: sum.right },
     { key: 'blank', label: 'No answer', count: sum.blankCount },
@@ -199,13 +220,27 @@ export function SubmissionReview({ assessment, submission, onChanged, reviewHref
         )}
         <div className="mt-3 grid gap-2 sm:grid-cols-3">
           <Tile label="Marked automatically" value={num(auto)} of={num(sum.autoMax)} note={`${sum.right} of ${sum.autoCount} correct`} />
-          <Tile label="Points you give" value={num(sum.reviewMax)} note={sum.reviewCount ? `${sum.reviewCount} answer${sum.reviewCount === 1 ? '' : 's'} to read` : 'Nothing to read'} />
-          <Tile label="Final score" value={submission.totalScore != null ? num(submission.totalScore) : 'Not yet'} of={submission.totalScore != null ? num(max) : undefined} note={submission.totalScore != null ? 'Saved' : `Out of ${num(max)}`} />
+          <Tile label="Your marks" value={num(p.given)} of={num(sum.reviewMax)} note={!p.needed.length ? 'Nothing to mark' : p.left.length ? `${p.left.length} of ${p.needed.length} left to mark` : `All ${p.needed.length} marked`} />
+          <Tile label="Final score" value={scored ? num(submission.totalScore) : 'Not yet'} of={scored ? num(max) : undefined} note={saving ? 'Saving' : otherTotal ? 'Changes when every answer has your mark' : scored ? 'Saved' : `Out of ${num(max)}`} />
         </div>
-        {reviewHref && !running && (
-          <Link href={reviewHref} className="mt-3 inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-brand-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-brand-700">
-            <PenLine className="h-4 w-4" />{submission.totalScore != null ? 'Open the review screen' : 'Review and mark these answers'}
-          </Link>
+        {!running && (
+          <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2">
+            {p.needed.length === 0 && !scored && (
+              <button type="button" disabled={busy !== null}
+                onClick={() => void act('save', () => applicationApi.gradeSubmission(submission.id, { manualScore: 0, totalScore: auto }), 'Score saved', 'Could not save the score')}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-700 disabled:opacity-50">
+                {busy === 'save' && <Loader2 className="h-4 w-4 animate-spin text-white" />}Save score
+              </button>
+            )}
+            {p.needed.length > 0 && (
+              <button type="button" disabled={busy !== null}
+                onClick={() => void act('ai', () => applicationApi.aiGradeSubmission(submission.id), 'AI suggestions are ready', 'The AI could not read these answers')}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-card px-3 py-2 text-sm font-medium text-slate-700 hover:border-slate-300 disabled:opacity-50">
+                {busy === 'ai' ? <Loader2 className="h-4 w-4 animate-spin text-brand-600" /> : <Sparkles className="h-4 w-4 text-violet-600" />}{hasAi ? 'Suggest again' : 'Get AI suggestions'}
+              </button>
+            )}
+            {reviewHref && <Link href={reviewHref} className="inline-flex items-center gap-1.5 text-sm font-medium text-brand-600 hover:text-brand-700"><ExternalLink className="h-4 w-4" />Open full screen</Link>}
+          </div>
         )}
         {ai && ai.overall != null && (
           <div className="mt-3 rounded-lg border border-violet-200 bg-violet-50 px-3.5 py-2.5 dark:border-violet-500/30 dark:bg-violet-500/10">
@@ -231,10 +266,13 @@ export function SubmissionReview({ assessment, submission, onChanged, reviewHref
         </div>
         <ol>
           {shown.map(({ q, n }, i) => {
-            const mark = marks.get(q.id)!;
-            const m = MARK[mark];
+            const mark = states.get(q.id)!;
+            const m = marks[q.id]?.points != null && mark === 'review' ? { ...MARK.right, label: 'Marked' } : MARK[mark];
             const isOpen = open.has(q.id);
             const per = ai?.perQuestion?.[q.id];
+            const byHand = !running && needsMark(q, answers[q.id]);
+            const given = marks[q.id]?.points;
+            const done = byHand && given != null;
             const section = sectionOf(q);
             const points = num(q.points);
             return (
@@ -248,25 +286,30 @@ export function SubmissionReview({ assessment, submission, onChanged, reviewHref
                   <span className={`min-w-0 flex-1 text-sm text-slate-800 ${isOpen ? 'font-medium' : 'truncate'}`}>
                     {isOpen ? `Question ${n}` : <><span className="mr-1 text-slate-400 tabular-nums">{n}.</span>{promptPlain(q.prompt)}</>}
                   </span>
-                  {per && <span className="shrink-0 rounded-full bg-violet-100 px-2 py-0.5 text-xs font-medium text-violet-700 dark:bg-violet-500/20 dark:text-violet-200">AI {num(per.suggestedPoints)}/{points}</span>}
+                  {per && !done && <span className="shrink-0 rounded-full bg-violet-100 px-2 py-0.5 text-xs font-medium text-violet-700 dark:bg-violet-500/20 dark:text-violet-200">AI {num(per.suggestedPoints)}/{points}</span>}
                   <span className="shrink-0 text-xs tabular-nums text-slate-500">
-                    {mark === 'review' ? (submission.marks?.[q.id]?.points != null ? `${num(submission.marks[q.id].points)}/${points}` : `${points} pts`) : `${mark === 'right' ? points : 0}/${points}`}
+                    {mark === 'review' ? (given != null ? `${num(given)}/${points}` : `${points} pts`) : `${mark === 'right' ? points : 0}/${points}`}
                   </span>
                   <ChevronDown className={`h-4 w-4 shrink-0 text-slate-400 transition-transform ${isOpen ? 'rotate-180' : ''}`} />
                 </button>
                 {isOpen && (
-                  <div className="space-y-3 px-4 pb-4 pl-14">
+                  <div className="space-y-3 px-4 pb-5 sm:pl-14">
                     <QuestionText prompt={q.prompt} />
                     <div>
                       {!AUTO_MARKED.includes(q.type) && <p className="mb-1.5 text-xs font-semibold text-slate-500">Their answer</p>}
                       <Answer q={q} a={answers[q.id] || {}} />
                     </div>
-                    {per?.note && <p className="rounded-lg bg-violet-50 px-3 py-2 text-sm text-violet-800 dark:bg-violet-500/10 dark:text-violet-200"><span className="font-medium">AI note:</span> {per.note}</p>}
+                    {!byHand && per?.note && <p className="rounded-lg bg-violet-50 px-3 py-2 text-sm text-violet-800 dark:bg-violet-500/10 dark:text-violet-200"><span className="font-medium">AI note:</span> {per.note}</p>}
                     {q.rubric && (
                       <details>
                         <summary className="cursor-pointer text-xs font-medium text-brand-600 hover:text-brand-700">How to mark this</summary>
                         <p className="mt-1.5 whitespace-pre-wrap break-words rounded-lg border border-slate-200 px-3.5 py-3 text-sm leading-relaxed text-slate-600">{q.rubric}</p>
                       </details>
+                    )}
+                    {byHand && (
+                      <div className="rounded-lg border border-slate-200 bg-slate-50/60 p-3.5 dark:bg-white/5">
+                        <MarkPad question={q} mark={marks[q.id]} suggestion={per} onSave={(data) => onMark(q.id, data)} />
+                      </div>
                     )}
                   </div>
                 )}
@@ -276,14 +319,10 @@ export function SubmissionReview({ assessment, submission, onChanged, reviewHref
         </ol>
       </div>
 
-      {assessment.proctored && submission.proctor && (
-        <ProctorSummary proctor={submission.proctor} screenRequired submitted={!running} canDelete={!running} deleting={deleting} onDelete={deletePictures} />
-      )}
-
       {!running && (
-        <div className="rounded-xl border border-slate-200 p-4">
-          <label htmlFor={`score-${submission.id}`} className="block text-sm font-medium text-slate-900">Final score</label>
-          <p className="mt-0.5 text-xs text-slate-500">{num(auto)} marked automatically, plus up to {num(sum.reviewMax)} you give for the answers you read.</p>
+        <details className="rounded-xl border border-slate-200 p-4">
+          <summary className="cursor-pointer text-sm font-medium text-slate-700 hover:text-slate-900">Set the final score another way</summary>
+          <label htmlFor={`score-${submission.id}`} className="mt-3 block text-xs text-slate-500">Final score. Marking the answers above works this out for you.</label>
           <div className="mt-3 flex flex-wrap items-center gap-2">
             <div className="flex items-center gap-2">
               <input id={`score-${submission.id}`} type="number" min={0} max={max || undefined} step="0.5" value={total} onChange={(e) => setTotal(e.target.value)} aria-invalid={!!scoreError}
@@ -293,15 +332,8 @@ export function SubmissionReview({ assessment, submission, onChanged, reviewHref
             <button type="button" disabled={busy !== null || total === '' || !!scoreError}
               onClick={() => void act('save', () => applicationApi.gradeSubmission(submission.id, { totalScore: score }), 'Score saved', 'Could not save the score')}
               className="inline-flex items-center gap-1.5 rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-700 disabled:opacity-50">
-              {busy === 'save' && <Loader2 className="h-4 w-4 animate-spin text-white" />}Save score
+              {busy === 'save' && <Loader2 className="h-4 w-4 animate-spin text-white" />}Save this score
             </button>
-            {sum.reviewMax > 0 && (
-              <button type="button" disabled={busy !== null}
-                onClick={() => void act('ai', () => applicationApi.aiGradeSubmission(submission.id), 'AI scored. Review the suggestions.', 'AI scoring failed')}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-card px-4 py-2 text-sm font-medium text-slate-700 hover:border-slate-300 disabled:opacity-50">
-                {busy === 'ai' ? <Loader2 className="h-4 w-4 animate-spin text-brand-600" /> : <Sparkles className="h-4 w-4 text-violet-600" />}{hasAi ? 'Score with AI again' : 'Suggest scores with AI'}
-              </button>
-            )}
             {hasAi && (
               <button type="button" disabled={busy !== null}
                 onClick={() => void act('apply', () => applicationApi.applyAi(submission.id), 'AI scores applied', 'Could not apply the AI scores')}
@@ -311,7 +343,7 @@ export function SubmissionReview({ assessment, submission, onChanged, reviewHref
             )}
           </div>
           {scoreError && <p role="alert" className="mt-1.5 text-xs text-rose-600">{scoreError}</p>}
-        </div>
+        </details>
       )}
     </section>
   );

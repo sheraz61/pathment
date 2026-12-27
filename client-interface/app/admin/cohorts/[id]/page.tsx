@@ -8,7 +8,7 @@ import { compareValues, nextSort, type ColumnSort, type SortValue } from '@/lib/
 import { workspacePath } from '@/lib/services/workspace-scope';
 import { toast } from 'sonner';
 import {
-  ArrowDown, ArrowLeft, ArrowUp, ArrowUpDown, Upload, Loader2, X, CheckCircle2, XCircle,
+  ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ArrowUpDown, Upload, Loader2, X, CheckCircle2, XCircle,
   Mail, Phone, Check, Link2, Copy, Power, ClipboardCheck, Pencil, Eye, CopyPlus, FormInput, Plus, Bot,
   Trash2, CalendarRange, Layers, RefreshCw, CheckSquare, Square, Search, Settings, ChevronDown, Columns3,
   FileText, Send, AlertTriangle, PenLine, type LucideIcon,
@@ -31,7 +31,9 @@ import { DeleteWithPreview } from '@/components/admin/DeleteWithPreview';
 import { SelectMenu, type SelectOption } from '@/components/shared/SelectMenu';
 import { SendAssessmentButton } from '@/components/admin/SendAssessmentButton';
 import { AssessmentTimeRow, SetAssessmentTimeButton, describeTimes, hasOwnTime, intakeZone, type IntakeTimes } from '@/components/admin/AssessmentTimeDialog';
-import { SubmissionReview } from '@/components/admin/SubmissionReview';
+import { SubmissionProctoring, SubmissionReview } from '@/components/admin/SubmissionReview';
+import { useMarkSaver, type Marked } from '@/lib/hooks/admin/useMarkSaver';
+import { reviewNavigationAction } from '@/lib/utils/review-navigation-keys';
 import { RemoveFromIntakePanel } from '@/components/admin/RemoveFromIntakePanel';
 import RichTextEditor from '@/components/shared/RichTextEditor';
 import { RichContent } from '@/components/shared/RichContent';
@@ -164,14 +166,21 @@ function fullName(a: Application) {
   return `${a.firstName ?? ''} ${a.lastName ?? ''}`.trim() || a.email;
 }
 
+type CardTab = 'profile' | 'assessment' | 'proctoring' | 'progress';
+
+/** One applicant: who they are, what they answered, how the attempt went, and where they stand. */
 function ApplicationDrawer({
-  app, cohort, fields, onClose, onUpdate, onAccept, onReject, levels, levelLabel, onRemoved, onUpdated,
+  app, cohort, fields, place: listPlace, onStep, onClose, onUpdate, onAccept, onReject, levels, levelLabel, onRemoved, onUpdated,
 }: {
   app: Application;
   /** For the assessment times everyone in the intake shares. */
   cohort: IntakeTimes;
   /** The intake's form, for the questions behind their answers. */
   fields?: { key: string; label: string }[];
+  /** Where they stand in the list the card was opened from: 1 to `total`. */
+  place: { at: number; total: number };
+  /** To the person before (-1) or after (1). Undefined when there is nobody there. */
+  onStep: { back?: () => void; next?: () => void };
   onClose: () => void;
   /** Every level this intake offers, so the placement panel can set any of them. */
   levels: { key: string; label: string }[];
@@ -203,12 +212,82 @@ function ApplicationDrawer({
     </button>
   );
 
-  // Load the assessment submission (if any) for this application.
-  const [detail, setDetail] = useState<any>(null);
+  // The submission, timeline and removal. Kept with whose it is: a slow answer
+  // for the last person must never show under this one's name.
+  const [loadedDetail, setDetail] = useState<{ id: string; data: any } | null>(null);
+  const [failedId, setFailedId] = useState<string | null>(null);
+  const detail = loadedDetail?.id === app.id ? loadedDetail.data : null;
+  const patchMarks = useCallback((submissionId: string, change: (s: Marked) => Partial<Marked>) => {
+    setDetail((d) => {
+      const sub = d?.data?.submission;
+      return d && sub?.id === submissionId ? { ...d, data: { ...d.data, submission: { ...sub, ...change({ ...sub, marks: sub.marks || {} }) } } } : d;
+    });
+  }, []);
+  /** The last mark writes the score, which moves them a step on; what is on screen being marked stays put. */
+  const afterScored = () => {
+    applicationApi.get(app.id).then((res: any) => {
+      const got = res?.data;
+      if (got) setDetail((d) => (d?.id === app.id ? { ...d, data: { ...d.data, stage: got.stage, timeline: got.timeline } } : d));
+    }).catch(() => {});
+    onUpdated?.();
+  };
+  const { save: saveMark, pending, loaded: marksLoaded } = useMarkSaver(patchMarks, afterScored);
   const reloadDetail = useCallback(() => {
-    applicationApi.get(app.id).then((res: any) => setDetail(res?.data || null)).catch(() => {});
-  }, [app.id]);
-  useEffect(() => { reloadDetail(); }, [reloadDetail]);
+    setFailedId(null);
+    applicationApi.get(app.id).then((res: any) => {
+      const data = res?.data || null;
+      if (data?.submission) marksLoaded(data.submission.id, data.submission.marks || {});
+      // Someone else may be open by now.
+      if (shownId.current === app.id) setDetail({ id: app.id, data });
+    }).catch(() => setFailedId(app.id));
+  }, [app.id, marksLoaded]);
+  const shownId = useRef(app.id);
+  useEffect(() => { shownId.current = app.id; reloadDetail(); }, [app.id, reloadDetail]);
+
+  // Everything typed or half done belongs to one person, so it goes when the next one opens.
+  const [forId, setForId] = useState(app.id);
+  if (forId !== app.id) {
+    setForId(app.id);
+    setScore(app.assessmentScore != null ? String(app.assessmentScore) : '');
+    setNotes(app.reviewerNotes ?? '');
+    setDecReason(app.decisionReason ?? '');
+    setRejecting(false); setRejectReason(''); setRemoving(false);
+  }
+
+  // A tab chosen by hand is kept from person to person.
+  const [tab, setTab] = useState<CardTab | null>(null);
+  const hasPaper = detail ? !!(detail.submission && detail.assessment) : hasSubmitted(app);
+  const hasProctoring = detail ? hasPaper && !!detail.assessment.proctored : hasPaper && tab === 'proctoring';
+  const tabs: { key: CardTab; label: string }[] = [
+    { key: 'profile', label: 'Profile' },
+    ...(hasPaper ? [{ key: 'assessment' as const, label: 'Assessment' }] : []),
+    ...(hasProctoring ? [{ key: 'proctoring' as const, label: 'Proctoring' }] : []),
+    { key: 'progress', label: 'Progress and notes' },
+  ];
+  const wantedTab: CardTab = tab ?? (removed ? 'progress' : hasSubmitted(app) ? 'assessment' : 'profile');
+  const shownTab = tabs.some((t) => t.key === wantedTab) ? wantedTab : 'profile';
+  const bodyRef = useRef<HTMLDivElement>(null);
+  useEffect(() => { bodyRef.current?.parentElement?.scrollTo({ top: 0 }); }, [app.id, shownTab]);
+
+  /** Notes save when their box is left; leaving the card or the person counts as that. */
+  const leaveBox = () => (document.activeElement as HTMLElement | null)?.blur?.();
+  const step = (go?: () => void) => { if (go && !busy) { leaveBox(); go(); } };
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
+      const target = e.target as HTMLElement | null;
+      if (target?.closest?.('audio, video')) return;
+      // Only while this card is what is on top (not a question or a picture over it).
+      const dialogs = document.querySelectorAll('[role="dialog"], [role="alertdialog"]');
+      if (dialogs[dialogs.length - 1] !== bodyRef.current?.closest('[role="dialog"]')) return;
+      const action = reviewNavigationAction(e, target);
+      if (!action) return;
+      e.preventDefault();
+      step(action === 'next' ? onStep.next : onStep.back);
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  });
 
   const run = async (fn: () => Promise<void>) => {
     setBusy(true);
@@ -242,18 +321,47 @@ function ApplicationDrawer({
     }
   };
   const closedForPipeline = ['removed', 'rejected', 'withdrawn', 'accepted'].includes(app.status);
-  const submittedAlready = !!detail?.submission && detail.submission.status !== 'in_progress';
+  const submittedAlready = detail ? !!detail.submission && detail.submission.status !== 'in_progress' : hasSubmitted(app);
+  const unscored = submittedAlready && (detail ? detail.submission.totalScore == null : app.assessmentScore == null);
+  const notesChanged = notes.trim() !== (app.reviewerNotes ?? '').trim();
+  const loadingPart = failedId === app.id ? (
+    <div role="alert" className="py-10 text-center text-sm text-slate-600">
+      <p>This part could not be loaded.</p>
+      <button type="button" onClick={reloadDetail} className="mt-2 font-medium text-brand-600 hover:underline">Try again</button>
+    </div>
+  ) : <div className="flex justify-center py-16"><Loader2 className="h-6 w-6 animate-spin text-brand-600" aria-label="Loading" /></div>;
+  const stepButton = 'inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-sm font-medium text-slate-700 hover:border-slate-300 hover:bg-slate-50 disabled:opacity-40 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500';
 
   return (
     <Drawer
       open
-      onClose={onClose}
+      onClose={() => { leaveBox(); onClose(); }}
       width="xl"
       title={fullName(app)}
       headerMeta={(
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-slate-500">
-          <span className="inline-flex items-center gap-1"><Mail className="w-3 h-3" />{app.email}</span>
-          {app.phone && <span className="inline-flex items-center gap-1"><Phone className="w-3 h-3" />{app.phone}</span>}
+        <div className="-mb-3">
+          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+            <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500">
+              <span className={`inline-flex items-center px-2 py-0.5 rounded-full font-medium ${STATUS_CHIP[app.status]}`}>{app.status.replace(/_/g, ' ')}</span>
+              <span className="inline-flex min-w-0 items-center gap-1 break-all"><Mail className="w-3 h-3 shrink-0" />{app.email}</span>
+              {app.phone && <span className="inline-flex items-center gap-1"><Phone className="w-3 h-3" />{app.phone}</span>}
+            </div>
+            {listPlace.total > 1 && (
+              <div className="flex items-center gap-2">
+                <button type="button" disabled={!onStep.back || busy} onClick={() => step(onStep.back)} title="Previous applicant (left arrow key)" className={stepButton}><ArrowLeft className="h-4 w-4" />Previous</button>
+                <span aria-live="polite" className="whitespace-nowrap text-xs tabular-nums text-slate-500">{listPlace.at} of {listPlace.total}</span>
+                <button type="button" disabled={!onStep.next || busy} onClick={() => step(onStep.next)} title="Next applicant (right arrow key)" className={stepButton}>Next<ArrowRight className="h-4 w-4" /></button>
+              </div>
+            )}
+          </div>
+          <nav aria-label="Applicant" className="mt-3 flex gap-5 overflow-x-auto [scrollbar-width:none]">
+            {tabs.map((t) => (
+              <button key={t.key} type="button" aria-current={shownTab === t.key ? 'true' : undefined} onClick={() => setTab(t.key)}
+                className={`shrink-0 whitespace-nowrap border-b-2 pb-2.5 pt-1 text-sm font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-500 ${shownTab === t.key ? 'border-brand-600 text-brand-700' : 'border-transparent text-slate-500 hover:text-slate-900'}`}>
+                {t.label}
+              </button>
+            ))}
+          </nav>
         </div>
       )}
       footer={removing ? (
@@ -281,8 +389,9 @@ function ApplicationDrawer({
                 <XCircle className="w-4 h-4" /> Reject
               </button>
               {/* A paper nobody has scored yet: reading it comes before inviting them. */}
-              {submittedAlready && detail.submission.totalScore == null ? (
-                <Link href={reviewPath(app.cohortId, app.id)} className="inline-flex items-center gap-1.5 px-4 py-2 text-sm bg-brand-600 hover:bg-brand-700 text-white rounded-lg"><PenLine className="w-4 h-4" /> Review answers</Link>
+              {unscored ? (shownTab === 'assessment'
+                ? <span className="hidden text-sm text-slate-500 sm:inline">Mark their answers to accept them</span>
+                : <button type="button" onClick={() => setTab('assessment')} className="inline-flex items-center gap-1.5 px-4 py-2 text-sm bg-brand-600 hover:bg-brand-700 text-white rounded-lg"><PenLine className="w-4 h-4" /> Mark answers</button>
               ) : <button onClick={() => run(() => onAccept(app.id))} disabled={busy} className="inline-flex items-center gap-1.5 px-4 py-2 text-sm bg-brand-600 hover:bg-brand-700 text-white rounded-lg">
                 {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />} Accept & invite
               </button>}
@@ -291,14 +400,54 @@ function ApplicationDrawer({
         </div>
       )}
     >
-      <div className="space-y-5">
-          <div className="flex items-center gap-2">
-            <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium ${STATUS_CHIP[app.status]}`}>{app.status.replace(/_/g, ' ')}</span>
-            {app.level && <span className="inline-flex items-center gap-1 text-xs text-slate-500"><Layers className="w-3 h-3" />{app.level.replace(/-/g, ' ')}</span>}
-            {app.programPreference && <span className="text-xs text-slate-500">wants: {app.programPreference}</span>}
-            {app.user && <span className="text-xs text-emerald-600">· registered</span>}
+      <div ref={bodyRef} className="space-y-5">
+        {shownTab === 'profile' && (
+          <>
+          {(app.level || app.programPreference || app.user) && (
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500">
+              {app.level && <span className="inline-flex items-center gap-1"><Layers className="w-3 h-3" />{levelLabel(app.level) || app.level}</span>}
+              {app.programPreference && <span>Wants: {app.programPreference}</span>}
+              {app.user && <span className="text-emerald-600">Registered</span>}
+            </div>
+          )}
+
+          {/* Intake answers */}
+          <div>
+            <p className="text-sm font-medium text-slate-700 mb-2">Application details</p>
+            {entries.length === 0 ? (
+              <p className="text-sm text-slate-400">No additional fields.</p>
+            ) : (
+              <dl className="divide-y divide-slate-100 rounded-xl border border-slate-200">
+                {entries.map(([k, v]) => (
+                  <div key={k} className="grid gap-x-4 gap-y-0.5 px-3.5 py-2.5 sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+                    <dt className="text-xs leading-relaxed text-slate-500">{questionOf.get(k) || <span className="capitalize">{k.replace(/_/g, ' ')}</span>}</dt>
+                    <dd className="whitespace-pre-wrap break-words text-sm text-slate-800">{String(v ?? '') || '-'}</dd>
+                  </div>
+                ))}
+              </dl>
+            )}
           </div>
 
+          {/* Level placement — evidence-backed, with the proof for each criterion */}
+          {app.levelEvidence && (
+            <LevelEvidencePanel key={app.id} app={app} levels={levels} levelLabel={levelLabel} onApplied={() => { reloadDetail(); onUpdated?.(); }} />
+          )}
+          </>
+        )}
+
+        {shownTab === 'assessment' && (detail?.submission && detail?.assessment ? (
+          <SubmissionReview key={detail.submission.id} reviewHref={reviewPath(app.cohortId, app.id)} assessment={detail.assessment} submission={detail.submission}
+            saving={!!pending[detail.submission.id]} onMark={(questionId, data) => saveMark(detail.submission.id, questionId, data)}
+            onChanged={() => { reloadDetail(); onUpdated?.(); }} />
+        ) : loadingPart)}
+
+        {shownTab === 'proctoring' && (detail?.submission
+          ? <SubmissionProctoring key={detail.submission.id} submission={detail.submission} onChanged={() => { reloadDetail(); onUpdated?.(); }} />
+          : loadingPart)}
+
+        {shownTab === 'progress' && (
+          <>
+          {!detail && loadingPart}
           {/* The assessment pipeline: where they are, when each step happened, send / resend. */}
           {detail?.timeline && (
             <div className="rounded-xl border border-slate-200 p-4">
@@ -317,7 +466,7 @@ function ApplicationDrawer({
               </div>
               <PipelineTimeline timeline={detail.timeline} />
               {!submittedAlready && !closedForPipeline && (
-                <AssessmentTimeRow cohortId={app.cohortId} cohort={cohort} canChange={detail.stage !== 'in_progress'}
+                <AssessmentTimeRow key={app.id} cohortId={app.cohortId} cohort={cohort} canChange={detail.stage !== 'in_progress'}
                   applicant={{ id: app.id, name: fullName(app), assessmentOpensAt: app.assessmentOpensAt, assessmentDeadline: app.assessmentDeadline }}
                   onDone={() => { reloadDetail(); onUpdated?.(); }} />
               )}
@@ -368,7 +517,7 @@ function ApplicationDrawer({
             <div className="space-y-3 rounded-xl border border-slate-200 p-4">
               <p className="text-sm font-medium text-slate-700">Review</p>
               <div className={submittedAlready ? '' : 'grid grid-cols-2 gap-3'}>
-                {/* A submission is scored in its own panel below. A second box here could save an older score over it. */}
+                {/* A submission is scored on the Assessment tab. A second box here could save an older score over it. */}
                 {!submittedAlready && (
                   <div>
                     <label className="block text-xs text-slate-500 mb-1">Assessment score</label>
@@ -385,46 +534,22 @@ function ApplicationDrawer({
                 </div>
               </div>
               <div>
-                <label className="block text-xs text-slate-500 mb-1">Reviewer notes</label>
-                <textarea value={notes} onChange={(e) => setNotes(e.target.value)} rows={3} className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm resize-none focus:outline-none focus:ring-2 focus:ring-brand-500" />
+                <p className="text-xs text-slate-500 mb-1">Reviewer notes. They save when you leave the box.</p>
+                <textarea value={notes} onChange={(e) => setNotes(e.target.value)} onBlur={() => { if (notesChanged) void onUpdate(app.id, { reviewerNotes: notes }); }} rows={3} aria-label="Reviewer notes" className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm resize-none focus:outline-none focus:ring-2 focus:ring-brand-500" />
               </div>
-              <button
-                onClick={() => run(() => onUpdate(app.id, { assessmentScore: score === '' || submittedAlready ? undefined : Number(score), reviewerNotes: notes }))}
-                disabled={busy}
-                className="inline-flex items-center gap-1.5 text-sm text-brand-600 hover:text-brand-700"
-              >
-                <Check className="w-4 h-4" /> Save review
-              </button>
+              {!submittedAlready && (
+                <button
+                  onClick={() => run(() => onUpdate(app.id, { assessmentScore: score === '' ? undefined : Number(score) }))}
+                  disabled={busy || score === ''}
+                  className="inline-flex items-center gap-1.5 text-sm text-brand-600 hover:text-brand-700 disabled:opacity-50"
+                >
+                  <Check className="w-4 h-4" /> Save score
+                </button>
+              )}
             </div>
           )}
-
-          {/* What they did in the assessment comes before what they wrote on the form. */}
-          {detail?.submission && detail?.assessment && (
-            <SubmissionReview key={detail.submission.id} reviewHref={reviewPath(app.cohortId, app.id)} assessment={detail.assessment} submission={detail.submission} onChanged={() => { reloadDetail(); onUpdated?.(); }} />
-          )}
-
-          {/* Intake answers */}
-          <div>
-            <p className="text-sm font-medium text-slate-700 mb-2">Application details</p>
-            {entries.length === 0 ? (
-              <p className="text-sm text-slate-400">No additional fields.</p>
-            ) : (
-              <dl className="divide-y divide-slate-100 rounded-xl border border-slate-200">
-                {entries.map(([k, v]) => (
-                  <div key={k} className="grid gap-x-4 gap-y-0.5 px-3.5 py-2.5 sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
-                    <dt className="text-xs leading-relaxed text-slate-500">{questionOf.get(k) || <span className="capitalize">{k.replace(/_/g, ' ')}</span>}</dt>
-                    <dd className="whitespace-pre-wrap break-words text-sm text-slate-800">{String(v ?? '') || '-'}</dd>
-                  </div>
-                ))}
-              </dl>
-            )}
-          </div>
-
-          {/* Level placement — evidence-backed, with the proof for each criterion */}
-          {app.levelEvidence && (
-            <LevelEvidencePanel app={app} levels={levels} levelLabel={levelLabel} onApplied={onClose} />
-          )}
-
+          </>
+        )}
       </div>
     </Drawer>
   );
@@ -1137,6 +1262,9 @@ export default function CohortReviewPage({ params }: { params: Promise<{ id: str
   } = useCohortApplications(id);
 
   const [open, setOpen] = useState<Application | null>(null);
+  // Who Previous and Next go through: the list as it was when the card opened,
+  // so scoring somebody can't drop them from a filtered list mid-way.
+  const [queue, setQueue] = useState<string[]>([]);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   // Settings open in a drawer now, so the open state is deliberately NOT
   // remembered: a sheet that reopens itself on every visit is in the way.
@@ -1412,6 +1540,14 @@ export default function CohortReviewPage({ params }: { params: Promise<{ id: str
 
   // Keep the open drawer in sync with refetched data.
   const liveOpen = open ? applications.find((a) => a.id === open.id) ?? open : null;
+  const people = liveOpen ? queue.flatMap((qid) => applications.find((a) => a.id === qid) ?? []) : [];
+  const openAt = liveOpen ? people.findIndex((a) => a.id === liveOpen.id) : -1;
+  const goTo = (to?: Application) => to && (() => {
+    setOpen(to);
+    // The table behind turns to their page, so closing the card leaves you where you got to.
+    const row = filteredIds.indexOf(to.id);
+    if (row >= 0) setPage(Math.floor(row / PAGE_SIZE) + 1);
+  });
 
   return (
     <div className="space-y-6">
@@ -1814,7 +1950,7 @@ export default function CohortReviewPage({ params }: { params: Promise<{ id: str
               {visible.map((a, i) => {
                 const globalIndex = (page - 1) * PAGE_SIZE + i;
                 return (
-                <tr key={a.id} className={`group hover:bg-slate-50 cursor-pointer ${selected.has(a.id) ? 'bg-brand-50/40' : ''}`} onClick={() => setOpen(a)}>
+                <tr key={a.id} className={`group hover:bg-slate-50 cursor-pointer ${selected.has(a.id) ? 'bg-brand-50/40' : ''}`} onClick={() => { setQueue(filteredIds); setOpen(a); }}>
                   <td className="px-3 py-3 text-right text-xs text-slate-400 tabular-nums">{globalIndex + 1}</td>
                   <td className="px-3 py-3" onClick={(e) => e.stopPropagation()}>
                     <button
@@ -1863,6 +1999,8 @@ export default function CohortReviewPage({ params }: { params: Promise<{ id: str
           app={liveOpen}
           cohort={cohort || {}}
           fields={cohort?.intakeFormSchema as { key: string; label: string }[] | undefined}
+          place={{ at: openAt + 1, total: people.length }}
+          onStep={{ back: goTo(people[openAt - 1]), next: openAt < 0 ? undefined : goTo(people[openAt + 1]) }}
           onClose={() => setOpen(null)}
           onUpdate={updateApplication}
           onAccept={acceptApplication}

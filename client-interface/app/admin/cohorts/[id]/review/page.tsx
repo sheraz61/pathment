@@ -1,13 +1,12 @@
 'use client';
 
-import { use, useCallback, useEffect, useRef, useState } from 'react';
+import { use, useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
-import { toast } from 'sonner';
 import { ArrowLeft, Loader2 } from 'lucide-react';
 import { ReviewByPerson } from '@/components/admin/ReviewByPerson';
 import { ReviewByQuestion } from '@/components/admin/ReviewByQuestion';
 import { applicationApi, type CohortReview, type ReviewSubmissionRow } from '@/lib/services/intake-api';
-import type { AnswerMarks } from '@/lib/assessments/marking';
+import { useMarkSaver, type Marked } from '@/lib/hooks/admin/useMarkSaver';
 import { workspacePath } from '@/lib/services/workspace-scope';
 import { extractApiErrorMessage } from '@/lib/utils/api-error';
 
@@ -22,52 +21,23 @@ export default function ReviewAnswersPage({ params, searchParams }: { params: Pr
   const [error, setError] = useState<string | null>(null);
   const [mode, setMode] = useState<'person' | 'question'>('person');
   const [openId, setOpenId] = useState<string | null>(null);
-  // How many saves are on their way, by submission.
-  const [pending, setPending] = useState<Record<string, number>>({});
-  const queue = useRef<Record<string, Promise<void>>>({});
-  const waiting = useRef<Record<string, number>>({});
-  // What the server holds, to go back to when a save fails.
-  const stored = useRef<Record<string, AnswerMarks>>({});
+  const patch = useCallback((submissionId: string, change: (s: Marked) => Partial<Marked>) => {
+    setReview((r) => r && { ...r, submissions: r.submissions.map((s) => (s.id === submissionId ? { ...s, ...change(s) } : s)) });
+  }, []);
+  const { save, pending, loaded } = useMarkSaver(patch);
 
   const load = useCallback(async () => {
     try {
       const got = await applicationApi.review(id);
-      stored.current = Object.fromEntries(got.submissions.map((s) => [s.id, s.marks]));
+      got.submissions.forEach((s) => loaded(s.id, s.marks));
       setReview(got);
       // Chosen once: the person on screen must not change because they just got their last mark.
       setOpenId((cur) => cur ?? (got.submissions.find((s) => s.application.id === wanted) || got.submissions.find(toScore) || got.submissions[0])?.id ?? null);
       setError(null);
     } catch (e) { setError(extractApiErrorMessage(e, 'Could not load the submissions')); }
-  }, [id, wanted]);
+  }, [id, wanted, loaded]);
   // eslint-disable-next-line react-hooks/set-state-in-effect -- the first load
   useEffect(() => { void load(); }, [load]);
-
-  /** Shown at once, then saved in the order it was given, so a quick change of mind never lands first. */
-  const save = useCallback((submissionId: string, questionId: string, data: { points?: number; note?: string }) => {
-    const patch = (change: (s: ReviewSubmissionRow) => ReviewSubmissionRow) =>
-      setReview((r) => r && { ...r, submissions: r.submissions.map((s) => (s.id === submissionId ? change(s) : s)) });
-    const count = (by: number) => {
-      waiting.current[submissionId] = (waiting.current[submissionId] || 0) + by;
-      setPending({ ...waiting.current });
-    };
-    patch((s) => ({ ...s, marks: { ...s.marks, [questionId]: { ...s.marks[questionId], ...data } } }));
-    count(1);
-    queue.current[submissionId] = (queue.current[submissionId] || Promise.resolve()).then(async () => {
-      try {
-        const saved = await applicationApi.markAnswer(submissionId, questionId, data);
-        stored.current[submissionId] = saved.marks;
-        count(-1);
-        // With another save behind it, the screen is already ahead of this answer.
-        const last = !waiting.current[submissionId];
-        patch((s) => ({ ...s, ...(last ? { marks: saved.marks } : {}), status: saved.status, totalScore: saved.totalScore }));
-      } catch (e) {
-        count(-1);
-        // A mark that was not saved must not stay on screen looking saved.
-        patch((s) => ({ ...s, marks: { ...s.marks, [questionId]: stored.current[submissionId]?.[questionId] || {} } }));
-        toast.error(`${'points' in data ? 'That mark' : 'That note'} was not saved. ${extractApiErrorMessage(e, 'Please try again')}`);
-      }
-    });
-  }, []);
 
   const back = (
     <Link href={workspacePath(`/admin/cohorts/${id}`)} className="inline-flex items-center gap-1.5 text-sm text-slate-500 hover:text-slate-800">

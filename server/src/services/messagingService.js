@@ -729,7 +729,7 @@ class MessagingService {
         {
           model: models.Message,
           as: 'lastMessage',
-          attributes: ['id', 'senderId', 'recipientId', 'messageText', 'createdAt', 'isRead']
+          attributes: ['id', 'senderId', 'recipientId', 'messageText', 'createdAt', 'isRead', 'readAt', 'deliveredAt']
         }
       ]
     });
@@ -785,6 +785,7 @@ class MessagingService {
       options.portal?.role || null
     );
 
+    const reactionByConversation = await this.#latestReactions(orderedConversations, joinedAtByConversation);
     const seenDirectKeys = new Set();
 
     return orderedConversations.flatMap((conversation) => {
@@ -836,9 +837,49 @@ class MessagingService {
         context: json.type === 'direct' && otherParticipants[0]
           ? contextByUser.get(otherParticipants[0].userId) || null
           : null,
-        lastMessage
+        lastMessage,
+        lastReaction: reactionByConversation.get(json.id) || null
       }];
     });
+  }
+
+  /**
+   * The newest reaction in each conversation, when it came after the last
+   * message. That makes it the latest thing that happened, so the list says who
+   * reacted instead of repeating a line the reader has already seen.
+   *
+   * `joinedAt` is the reader's floor per conversation: a reaction to a message
+   * they deleted is not shown, for the same reason the message is not.
+   */
+  async #latestReactions(conversations, joinedAt = new Map()) {
+    const withMessages = conversations.filter((c) => c.lastMessage);
+    if (!withMessages.length) return new Map();
+
+    const rows = await models.MessageReaction.findAll({
+      attributes: ['messageId', 'userId', 'emoji', 'updatedAt'],
+      where: {
+        // Changing the emoji counts as reacting again, hence updatedAt.
+        [Op.or]: withMessages.map((c) => ({
+          '$message.thread_id$': c.id,
+          updatedAt: { [Op.gt]: c.lastMessage.createdAt }
+        }))
+      },
+      include: [{
+        model: models.Message, as: 'message', required: true, attributes: ['threadId', 'messageText', 'createdAt']
+      }],
+      order: [['updatedAt', 'DESC']]
+    });
+
+    const latest = new Map();
+    for (const row of rows) {
+      const { threadId, messageText, createdAt } = row.message;
+      const floor = joinedAt.get(threadId);
+      if (latest.has(threadId) || (floor && new Date(createdAt) < floor)) continue;
+      latest.set(threadId, {
+        messageId: row.messageId, userId: row.userId, emoji: row.emoji, messageText, createdAt: row.updatedAt
+      });
+    }
+    return latest;
   }
 
   async listMessages(userId, conversationId, options = {}) {
@@ -1321,7 +1362,16 @@ class MessagingService {
       where: { messageId },
       attributes: ['id', 'userId', 'emoji']
     });
-    return { conversationId: message.threadId, messageId, reactions };
+    // In a direct chat both people hear about it wherever they are, because their
+    // chat lists show the latest reaction. A group is not in anybody's list.
+    const conversation = await models.Conversation.findByPk(message.threadId, { attributes: ['type'] });
+    const people = conversation?.type === 'group' ? [] : await models.ConversationParticipant.findAll({
+      where: { conversationId: message.threadId, leftAt: null },
+      attributes: ['userId']
+    });
+    return {
+      conversationId: message.threadId, messageId, reactions, participantIds: people.map((p) => p.userId)
+    };
   }
 
   async listNotifications(userId, options = {}) {
@@ -1489,7 +1539,7 @@ class MessagingService {
   }
 
   async getConversationByIdForUser(conversationId, userId) {
-    await this.assertUserInConversation(userId, conversationId);
+    const membership = await this.assertUserInConversation(userId, conversationId);
 
     const conversation = await models.Conversation.findByPk(conversationId, {
       include: [
@@ -1509,7 +1559,7 @@ class MessagingService {
         {
           model: models.Message,
           as: 'lastMessage',
-          attributes: ['id', 'senderId', 'recipientId', 'messageText', 'createdAt', 'isRead']
+          attributes: ['id', 'senderId', 'recipientId', 'messageText', 'createdAt', 'isRead', 'readAt', 'deliveredAt']
         }
       ]
     });
@@ -1532,6 +1582,9 @@ class MessagingService {
       context = contexts.get(counterpartId) || null;
     }
 
+    const joinedAt = new Map([[json.id, membership.joinedAt ? new Date(membership.joinedAt) : null]]);
+    const lastReaction = (await this.#latestReactions([json], joinedAt)).get(json.id) || null;
+
     return {
       id: json.id,
       type: json.type,
@@ -1548,7 +1601,8 @@ class MessagingService {
         profilePictureUrl: p.user?.profilePictureUrl,
         role: p.user?.role || 'mentee'
       })),
-      lastMessage: json.lastMessage
+      lastMessage: json.lastMessage,
+      lastReaction
     };
   }
 

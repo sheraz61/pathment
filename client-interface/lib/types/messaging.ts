@@ -40,6 +40,15 @@ export interface MessageReaction {
   emoji: string;
 }
 
+export interface LastReaction {
+  messageId: string;
+  userId: string;
+  emoji: string;
+  /** The message they reacted to. */
+  messageText: string;
+  createdAt: string;
+}
+
 /** One clan membership of the other person in a conversation. */
 export interface ConversationClanRef {
   id: string;
@@ -83,6 +92,8 @@ export interface ConversationSummary {
   context?: ConversationContext | null;
   isArchived?: boolean;
   lastMessage?: ChatMessage;
+  /** Set when somebody reacted after the last message. */
+  lastReaction?: LastReaction | null;
 }
 
 export interface NotificationItem {

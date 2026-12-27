@@ -47,7 +47,9 @@ placement. See migration 031/043.
   `assessment_submissions.marks` (migration 179), under a row lock. The final score is written only
   when every answered question has points; a total saved another way stays until then. A blank answer
   earns 0 without a mark. AI points are suggestions, and applying them in bulk keeps any mark a person
-  gave. Loading the screen also closes attempts whose clock ran out and that nobody came back to.
+  gave, and refuse while an answer has no mark from either (it used to count as 0). The AI answers in
+  points out of each question's worth, never a percentage; recordings with no transcript are transcribed
+  first. Loading the screen also closes attempts whose clock ran out and that nobody came back to.
 - Levels: `selfSelectedLevel` is what the applicant picked and never changes; `level` is what they
   are treated as and is overwritten by the automatic review; `recommendedLevel` is the review's own
   answer. The review is decided on the self-selected value, never on its own previous output, and it

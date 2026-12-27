@@ -3,6 +3,7 @@
 import { forwardRef, use, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import { hasSubmitted, intakeCounts } from '@/lib/assessments/intake-counts';
 import { workspacePath } from '@/lib/services/workspace-scope';
 import { toast } from 'sonner';
 import {
@@ -61,8 +62,8 @@ const STATUS_TABS: { key: ApplicationStatus | 'all'; label: string }[] = [
   { key: 'pending', label: 'Pending' },
   // Assigned an assessment but NOT submitted yet (was missing — rows showed this
   // status with no way to filter to them).
-  { key: 'assessment_sent', label: 'Assessment sent' },
-  { key: 'under_review', label: 'Submitted · to score' },
+  { key: 'assessment_sent', label: 'Not submitted' },
+  { key: 'under_review', label: 'Waiting for a decision' },
   { key: 'accepted', label: 'Accepted' },
   { key: 'rejected', label: 'Rejected' },
   { key: 'waitlisted', label: 'Waitlisted' },
@@ -87,8 +88,8 @@ const STAGE_META: Record<string, { label: string; cls: string }> = {
   assessment_sent: { label: 'Assessment sent', cls: 'bg-blue-50 text-blue-700' },
   opened: { label: 'Opened', cls: 'bg-sky-50 text-sky-700' },
   in_progress: { label: 'In progress', cls: 'bg-amber-50 text-amber-700' },
-  submitted: { label: 'Submitted', cls: 'bg-violet-50 text-violet-700' },
-  reviewed: { label: 'Reviewed', cls: 'bg-indigo-50 text-indigo-700' },
+  submitted: { label: 'To score', cls: 'bg-violet-50 text-violet-700' },
+  reviewed: { label: 'Scored', cls: 'bg-indigo-50 text-indigo-700' },
   accepted: { label: 'Accepted', cls: 'bg-emerald-50 text-emerald-700' },
   programme_invited: { label: 'Invited to programme', cls: 'bg-emerald-50 text-emerald-700' },
   joined: { label: 'Joined', cls: 'bg-emerald-100 text-emerald-800' },
@@ -1112,9 +1113,6 @@ function PassThresholdControl({ cohortId, value, onSaved }: { cohortId: string; 
 
 /** Marking their answers, one by one, on a page of its own. */
 const reviewPath = (cohortId: string, applicationId?: string) => workspacePath(`/admin/cohorts/${cohortId}/review${applicationId ? `?application=${applicationId}` : ''}`);
-/** There is a paper to read: handed in, and still in the intake. */
-const isSubmitted = (a: Application) => a.maxScore != null && !['assessment_sent', 'in_progress'].includes(a.stage || '') && !['removed', 'withdrawn'].includes(a.status);
-
 export default function CohortReviewPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
   const {
@@ -1194,7 +1192,7 @@ export default function CohortReviewPage({ params }: { params: Promise<{ id: str
       if (decisionFilter === 'not_accepted' && a.status === 'accepted') return false;
       if (decisionFilter === 'confirmed' && !a.levelConfirmedAt) return false;
       if (decisionFilter === 'unconfirmed' && a.levelConfirmedAt) return false;
-      if (stageFilter !== 'all' && (a.stage || 'added') !== stageFilter) return false;
+      if (stageFilter === 'has_submitted' ? !hasSubmitted(a) : stageFilter !== 'all' && (a.stage || 'added') !== stageFilter) return false;
       if (scoreFilter === 'scored' && a.assessmentScore == null) return false;
       if (scoreFilter === 'unscored' && a.assessmentScore != null) return false;
       if (scoreFilter === 'pass' && passOf(a) !== 'pass') return false;
@@ -1219,16 +1217,11 @@ export default function CohortReviewPage({ params }: { params: Promise<{ id: str
 
   // Headline numbers for the cohort (always the full set, not the filter).
   const stats = useMemo(() => {
-    const scored = applications.filter((a) => a.assessmentScore != null).length;
-    const submitted = applications.filter((a) => a.status === 'under_review').length;
-    const awaiting = applications.filter((a) => a.status === 'assessment_sent').length;
     const passed = applications.filter((a) => passOf(a) === 'pass').length;
     const accepted = applications.filter((a) => a.status === 'accepted').length;
     const levelMismatch = applications.filter((a) => a.recommendedLevel && a.recommendedLevel !== a.level).length;
-    return { total: applications.length, scored, submitted, awaiting, passed, accepted, levelMismatch };
+    return { total: applications.length, ...intakeCounts(applications), passed, accepted, levelMismatch };
   }, [applications, passThreshold]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const toScoreCount = applications.filter((a) => isSubmitted(a) && a.stage === 'submitted').length;
 
   // Paginate the filtered view — 305 rows in one DOM table is needlessly heavy.
   const PAGE_SIZE = 25;
@@ -1336,7 +1329,7 @@ export default function CohortReviewPage({ params }: { params: Promise<{ id: str
           <span className="text-slate-700">{a.assessmentScore != null ? `${a.assessmentScore}${a.maxScore ? `/${a.maxScore}` : ''}` : '-'}</span>
           {passOf(a) === 'pass' && <span className="px-1.5 py-0.5 rounded-full bg-emerald-100 text-emerald-700 text-[10px] font-semibold">PASS</span>}
           {passOf(a) === 'fail' && <span className="px-1.5 py-0.5 rounded-full bg-rose-100 text-rose-700 text-[10px] font-semibold">FAIL</span>}
-          {a.aiOverall != null && <span title="AI overall fit score" className="text-[10px] font-medium text-violet-600">AI {a.aiOverall}</span>}
+          {a.aiOverall != null && <span title="The AI's overall opinion of this applicant, out of 100. It is not part of the score." className="whitespace-nowrap text-[10px] font-medium text-violet-600">AI fit {a.aiOverall}%</span>}
         </div>
       );
     }
@@ -1544,11 +1537,12 @@ export default function CohortReviewPage({ params }: { params: Promise<{ id: str
 
       {/* Headline numbers for the whole cohort */}
       {applications.length > 0 && (
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-2">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-8 gap-2">
           {[
             { label: 'Applicants', value: stats.total, tone: 'text-slate-900' },
-            { label: 'Not submitted', value: stats.awaiting, tone: 'text-blue-700' },
-            { label: 'To score', value: stats.submitted, tone: 'text-amber-700' },
+            { label: 'Not submitted', value: stats.notSubmitted, tone: 'text-blue-700' },
+            { label: 'Submitted', value: stats.submitted, tone: 'text-slate-900' },
+            { label: 'To score', value: stats.toScore, tone: 'text-amber-700' },
             { label: 'Scored', value: stats.scored, tone: 'text-slate-900' },
             { label: passThreshold != null ? `Passed (≥${passThreshold}%)` : 'Passed', value: passThreshold != null ? stats.passed : '—', tone: 'text-emerald-700' },
             { label: 'Accepted', value: stats.accepted, tone: 'text-emerald-700' },
@@ -1637,9 +1631,9 @@ export default function CohortReviewPage({ params }: { params: Promise<{ id: str
               <CheckSquare className="w-3.5 h-3.5" /> Select passed
             </button>
           )}
-          {applications.some(isSubmitted) && (
+          {stats.submitted > 0 && (
             <Link href={reviewPath(id)} className="inline-flex items-center gap-1.5 rounded-lg bg-brand-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-brand-700">
-              <PenLine className="w-3.5 h-3.5" /> Review answers{toScoreCount ? ` (${toScoreCount})` : ''}
+              <PenLine className="w-3.5 h-3.5" /> Review answers{stats.toScore ? ` (${stats.toScore})` : ''}
             </Link>
           )}
           <PassThresholdControl cohortId={id} value={passThreshold} onSaved={refetch} />
@@ -1708,6 +1702,7 @@ export default function CohortReviewPage({ params }: { params: Promise<{ id: str
         </select>
         <select value={stageFilter} onChange={(e) => setStageFilter(e.target.value)} aria-label="Filter by step" className="px-3 py-2 border border-slate-200 rounded-lg text-sm bg-card focus:outline-none focus:ring-2 focus:ring-brand-500">
           <option value="all">All steps</option>
+          {stats.submitted > 0 && <option value="has_submitted">Everyone who submitted ({stats.submitted})</option>}
           {Object.entries(STAGE_META).map(([k, m]) => {
             const n = applications.filter((a) => (a.stage || 'added') === k).length;
             return n ? <option key={k} value={k}>{m.label} ({n})</option> : null;
@@ -1807,7 +1802,7 @@ export default function CohortReviewPage({ params }: { params: Promise<{ id: str
                     <td key={c.key} className="px-4 py-3 text-slate-600 max-w-xs">{renderCell(a, c.key)}</td>
                   ))}
                   <td className="px-4 py-3 text-right">
-                    {isSubmitted(a)
+                    {hasSubmitted(a)
                       ? <Link href={reviewPath(id, a.id)} onClick={(e) => e.stopPropagation()} className="whitespace-nowrap text-brand-600 text-xs font-medium hover:underline">Review answers</Link>
                       : <span className="text-brand-600 text-xs font-medium">Open</span>}
                   </td>

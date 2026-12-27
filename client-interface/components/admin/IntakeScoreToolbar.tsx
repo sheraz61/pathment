@@ -93,18 +93,20 @@ export function IntakeScoreToolbar({
   // AI-score in small batches so a big cohort never times out; resilient + live progress.
   const doAiScore = async (opts: { applyScores: boolean; recommendLevels: boolean } = { applyScores: true, recommendLevels: true }) => {
     if (!selectedIds.length) return;
-    const CHUNK = 5;
-    let done = 0, graded = 0, skipped = 0, scored = 0, levelled = 0;
+    // Small: a recording without a transcript is transcribed first, and a request may take 30 seconds.
+    const CHUNK = 2;
+    let done = 0, graded = 0, skipped = 0, scored = 0, levelled = 0, byHand = 0;
     let firstError = '';
     setAiProgress({ done: 0, total: selectedIds.length });
     try {
       for (let i = 0; i < selectedIds.length; i += CHUNK) {
         const batch = selectedIds.slice(i, i + CHUNK);
         try {
-          const res = await applicationApi.aiGrade(cohortId, batch, opts) as { data?: { results?: { graded: boolean; applied?: boolean; levelChecked?: boolean }[] } };
+          const res = await applicationApi.aiGrade(cohortId, batch, opts) as { data?: { results?: { graded: boolean; applied?: boolean; applyError?: string; levelChecked?: boolean }[] } };
           for (const r of (res?.data?.results || [])) {
             r.graded ? graded++ : skipped++;
             if (r.applied) scored++;
+            if (r.applyError) byHand++;
             if (r.levelChecked) levelled++;
           }
         } catch (e) {
@@ -122,6 +124,7 @@ export function IntakeScoreToolbar({
       } else {
         const bits = [`${graded} reviewed`];
         if (scored) bits.push(`${scored} scored`);
+        if (byHand) bits.push(`${byHand} need a person to finish marking`);
         if (levelled) bits.push(`${levelled} level-checked`);
         if (skipped) bits.push(firstError ? `${skipped} failed: ${firstError}` : `${skipped} skipped (no submission)`);
         toast.success(bits.join(' · '));

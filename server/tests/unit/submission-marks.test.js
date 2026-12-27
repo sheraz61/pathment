@@ -81,6 +81,54 @@ it('applying AI scores keeps a mark a person gave', async () => {
   expect(row.totalScore).toBe(16);
 });
 
+it('applying AI scores refuses while an answer has no mark, instead of counting it as 0', async () => {
+  const { row } = given({ aiDraft: { perQuestion: { why: { suggestedPoints: 8 } } } });
+  await expect(assessmentService.applyAiScores('s1', 'rev')).rejects.toThrow(/1 answer could not be marked/);
+  expect(row.update).not.toHaveBeenCalled();
+});
+
+describe('AI marking', () => {
+  // The suite's stand-in for the AI has neither of these.
+  const groq = require('../../src/services/groqService');
+  beforeEach(() => { groq.generateText = async () => ''; groq.transcribeAudio = async () => null; });
+  const run = async (reply, over = {}) => {
+    const { row } = given({ assessment: { questions }, ...over });
+    const ask = jest.spyOn(groq, 'generateText').mockResolvedValue(JSON.stringify(reply));
+    await assessmentService.aiGradeSubmission('s1', 'rev');
+    return { draft: row.aiDraft, ask };
+  };
+
+  it('reads points as points: 8 of 8 is full marks, not 8 percent', async () => {
+    const { draft, ask } = await run({ questions: [{ id: 'why', points: 8, note: 'All there' }, { id: 'code', points: 7.5 }], overall: 80 });
+    expect(draft.perQuestion.why).toMatchObject({ suggestedPoints: 8, score: 100 });
+    expect(draft.perQuestion.code).toMatchObject({ suggestedPoints: 7.5, score: 75 });
+    expect(ask.mock.calls[0][0].system).not.toMatch(/"score"/);
+  });
+
+  it('leaves out anything that cannot be points', async () => {
+    const { draft } = await run({ questions: [{ id: 'why', points: 75 }, { id: 'code', score: 8 }, { id: 'nope', points: 1 }] });
+    expect(draft.perQuestion).toEqual({});
+  });
+
+  it('transcribes a recording that came without a transcript, once', async () => {
+    const answers = { say: { videoUrl: 'https://res.cloudinary.com/x/video/upload/v1/a.webm' } };
+    const listen = jest.spyOn(groq, 'transcribeAudio').mockResolvedValue('I would ask first');
+    const first = await run({ questions: [{ id: 'say', points: 5 }] }, { answers });
+    expect(listen.mock.calls[0][0].audioUrl).toMatch(/\.mp3$/);
+    expect(first.ask.mock.calls[0][0].prompt).toContain('I would ask first');
+    expect(first.draft.transcripts).toEqual({ say: 'I would ask first' });
+    await run({ questions: [{ id: 'say', points: 5 }] }, { answers, aiDraft: first.draft });
+    expect(listen).toHaveBeenCalledTimes(1);
+  });
+
+  it('a recording that cannot be transcribed is left for a person, and the rest is still marked', async () => {
+    jest.spyOn(groq, 'transcribeAudio').mockRejectedValue(new Error('no'));
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    const { draft } = await run({ questions: [{ id: 'why', points: 4 }] }, { answers: { why: { text: 'x' }, say: { videoUrl: 'u' } } });
+    expect(Object.keys(draft.perQuestion)).toEqual(['why']);
+  });
+});
+
 describe('the review list', () => {
   const setup = (subs, apps) => {
     jest.spyOn(models.Cohort, 'findByPk').mockResolvedValue({ id: 'c1', name: 'Intake', passThreshold: null });

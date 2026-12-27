@@ -470,8 +470,30 @@ class AssessmentService {
   }
 
   /**
+   * What was said in recordings that arrived without a transcript (the browser
+   * writes it live, and some can't). Kept on the draft, so a re-run is free. One
+   * that can't be transcribed is left out, for a person to listen to.
+   */
+  async _missingTranscripts(questions, answers, known = {}, userId = null) {
+    const out = {};
+    await Promise.all(questions.map(async (q) => {
+      const a = answers[q.id] || {};
+      if (!RECORDED.includes(q.type) || !a.videoUrl || this._answerText(q, a)) return;
+      if (known?.[q.id]) { out[q.id] = known[q.id]; return; }
+      try {
+        const text = await require('./groqService').transcribeAudio({
+          audioUrl: require('../proctoring/rules').audioTrackUrl(a.videoUrl), userId, feature: 'assessment',
+          prompt: 'An applicant answers an assessment question aloud, in English.',
+        });
+        if (text) out[q.id] = text.slice(0, 20000);
+      } catch (e) { console.error('[assessment] transcription failed:', e.message); }
+    }));
+    return out;
+  }
+
+  /**
    * AI-score ONE submission: each open-ended answer against its per-question
-   * rubric (0–100 → suggested points), plus a holistic 0–100 fit score + summary
+   * rubric (suggested points), plus a holistic 0–100 fit score + summary
    * for the whole application against the assessment's `aiRubric`. Stores the
    * result on `submission.aiDraft` and NEVER touches the real score.
    */
@@ -490,8 +512,9 @@ class AssessmentService {
 
     // Per-question blocks for the open-ended, answered items only.
     const gradable = questions.filter((q) => this._aiGradableTypes().includes(q.type));
+    const transcripts = await this._missingTranscripts(gradable, answers, submission.aiDraft?.transcripts, graderId);
     const blocks = gradable
-      .map((q) => ({ q, text: this._answerText(q, answers[q.id] || {}) }))
+      .map((q) => ({ q, text: this._answerText(q, answers[q.id] || {}) || transcripts[q.id] || '' }))
       .filter((b) => b.text.length > 0);
 
     // Compact context so the holistic score can weigh the whole picture.
@@ -532,9 +555,9 @@ class AssessmentService {
       maxTokens: Math.min(2000, 160 * (blocks.length + 1) + 200),
       system: [
         'You are a fair, experienced admissions reviewer scoring ONE applicant\'s assessment.',
-        'Score EACH open-ended question 0–100 against ITS OWN rubric. Calibrate honestly: 85–100 = clearly above bar, 60–84 = meets the bar, 40–59 = partial or shaky, below 40 = weak or off-topic. Give partial credit.',
+        'Give EACH open-ended question its points, from 0 up to what that question is worth, against ITS OWN rubric. Half points are allowed. Give partial credit. A spoken answer is an automatic transcription: overlook its spelling and grammar.',
         'Then give an OVERALL 0–100 fit score for the candidate against the program rubric, weighing every answer and the profile, with a one or two sentence summary of strengths and gaps.',
-        'Reply with STRICT JSON only, no text outside it: {"questions":[{"id":"<exact id shown>","score":<int 0-100>,"note":"<one sentence>"}],"overall":<int 0-100>,"summary":"<1-2 sentences>"}.',
+        'Reply with STRICT JSON only, no text outside it: {"questions":[{"id":"<exact id shown>","points":<number from 0 to its worth>,"note":"<one sentence>"}],"overall":<int 0-100>,"summary":"<1-2 sentences>"}.',
       ].join(' '),
       prompt,
     });
@@ -551,11 +574,18 @@ class AssessmentService {
     const byId = new Map(blocks.map((b) => [String(b.q.id), b.q]));
     for (const r of (Array.isArray(parsed.questions) ? parsed.questions : [])) {
       const q = r && byId.get(String(r.id));
-      if (!q) continue;
-      const pct = clamp(r.score);
+      const max = Number(q?.points) || 0;
+      /*
+       * Points out of the question's worth, never a percentage. Asked for 0-100
+       * beside "worth 8 points", the model often answered 8 for a perfect answer,
+       * which was read as 8%. A number that can't be points is left out: no
+       * suggestion is better than a wrong one.
+       */
+      if (!max || typeof r.points !== 'number' || !(r.points >= 0 && r.points <= max)) continue;
+      const suggestedPoints = Math.round(r.points * 2) / 2;
       perQuestion[q.id] = {
-        score: pct,
-        suggestedPoints: Math.round((pct / 100) * (q.points || 0)),
+        score: Math.round((suggestedPoints / max) * 100),
+        suggestedPoints,
         note: r.note ? String(r.note).slice(0, 500) : null,
       };
     }
@@ -565,6 +595,7 @@ class AssessmentService {
       overall: parsed.overall != null ? clamp(parsed.overall) : null,
       summary: parsed.summary ? String(parsed.summary).slice(0, 1000) : null,
       gradedQuestionIds: blocks.map((b) => b.q.id),
+      ...(Object.keys(transcripts).length ? { transcripts } : {}),
       at: new Date().toISOString(),
     };
     await submission.update({ aiDraft });
@@ -693,6 +724,10 @@ class AssessmentService {
     const points = {};
     for (const [id, r] of Object.entries(draft.perQuestion)) points[id] = Number(r.suggestedPoints) || 0;
     for (const [id, m] of Object.entries(submission.marks || {})) if (m?.points != null) points[id] = Number(m.points);
+    // An answer nobody marked, person or AI, must not quietly count as 0.
+    const questions = await models.AssessmentQuestion.findAll({ where: { assessmentId: submission.assessmentId } });
+    const unmarked = require('./submissionReviewService').toMark(questions, submission.answers).filter((q) => points[q.id] === undefined).length;
+    if (unmarked) throw new ValidationError(`${unmarked} answer${unmarked === 1 ? '' : 's'} could not be marked by AI. Mark ${unmarked === 1 ? 'it' : 'them'} on the review screen`);
     const aiPoints = Object.values(points).reduce((s, p) => s + p, 0);
     const total = Number(submission.autoScore || 0) + aiPoints;
     return this.gradeSubmission(submissionId, { manualScore: aiPoints, totalScore: total }, gradedBy);

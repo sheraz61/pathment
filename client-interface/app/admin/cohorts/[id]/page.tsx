@@ -4,10 +4,11 @@ import { forwardRef, use, useCallback, useEffect, useImperativeHandle, useMemo, 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { hasSubmitted, intakeCounts } from '@/lib/assessments/intake-counts';
+import { compareValues, nextSort, type ColumnSort, type SortValue } from '@/lib/assessments/applicant-sort';
 import { workspacePath } from '@/lib/services/workspace-scope';
 import { toast } from 'sonner';
 import {
-  ArrowLeft, Upload, Loader2, X, CheckCircle2, XCircle,
+  ArrowDown, ArrowLeft, ArrowUp, ArrowUpDown, Upload, Loader2, X, CheckCircle2, XCircle,
   Mail, Phone, Check, Link2, Copy, Power, ClipboardCheck, Pencil, Eye, CopyPlus, FormInput, Plus, Bot,
   Trash2, CalendarRange, Layers, RefreshCw, CheckSquare, Square, Search, Settings, ChevronDown, Columns3,
   FileText, Send, AlertTriangle, PenLine, type LucideIcon,
@@ -101,6 +102,21 @@ const STAGE_META: Record<string, { label: string; cls: string }> = {
 function StageChip({ stage }: { stage?: string }) {
   const meta = STAGE_META[stage || 'added'] || STAGE_META.added;
   return <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium whitespace-nowrap ${meta.cls}`}>{meta.label}</span>;
+}
+
+/** A column title that sorts the table: once, reversed, then back to newest first. */
+function SortHeader({ label, column, sort, onSort }: { label: string; column: string; sort: ColumnSort; onSort: (key: string) => void }) {
+  const dir = sort?.key === column ? sort.dir : null;
+  const Icon = dir === 'asc' ? ArrowUp : dir === 'desc' ? ArrowDown : ArrowUpDown;
+  return (
+    <th aria-sort={dir ? (dir === 'asc' ? 'ascending' : 'descending') : 'none'} className="px-3 py-3 text-left font-medium">
+      <button type="button" onClick={() => onSort(column)} title={`Sort by ${label}`}
+        className={`group/sort inline-flex max-w-56 items-center gap-1 rounded hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 ${dir ? 'text-brand-700' : ''}`}>
+        <span className="truncate">{label}</span>
+        <Icon className={`h-3.5 w-3.5 shrink-0 ${dir ? '' : 'text-slate-300 group-hover/sort:text-slate-500'}`} aria-hidden="true" />
+      </button>
+    </th>
+  );
 }
 
 /** The pipeline, step by step with dates — the steps not reached yet are dimmed. */
@@ -1171,7 +1187,8 @@ export default function CohortReviewPage({ params }: { params: Promise<{ id: str
   // Where a human stands on them: accepted or not, level confirmed or not.
   const [decisionFilter, setDecisionFilter] = useState<'all' | 'accepted' | 'not_accepted' | 'confirmed' | 'unconfirmed'>('all');
   const [stageFilter, setStageFilter] = useState<string>('all');
-  const [sortBy, setSortBy] = useState<'recent' | 'score_desc' | 'score_asc' | 'name'>('recent');
+  // Set by clicking a column title. Null is the resting order: newest first.
+  const [sort, setSort] = useState<ColumnSort>(null);
 
   // Live count per status tab, from the FULL set (not the filtered view).
   const statusCounts = useMemo(() => {
@@ -1206,14 +1223,27 @@ export default function CohortReviewPage({ params }: { params: Promise<{ id: str
       }
       return true;
     });
-    const score = (a: Application) => (a.assessmentScore == null ? -1 : Number(a.assessmentScore));
-    return [...rows].sort((a, b) => {
-      if (sortBy === 'score_desc') return score(b) - score(a);
-      if (sortBy === 'score_asc') return score(a) - score(b);
-      if (sortBy === 'name') return fullName(a).localeCompare(fullName(b));
-      return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
-    });
-  }, [applications, statusFilter, levelFilter, decisionFilter, stageFilter, scoreFilter, levelFit, query, sortBy, passThreshold]); // eslint-disable-line react-hooks/exhaustive-deps
+    const levels = (cohort?.levels || []).map((l) => l.key);
+    // Steps and statuses follow the order of the process, not the alphabet.
+    const placeIn = (list: string[], key?: string | null) => { const at = list.indexOf(key || ''); return at < 0 ? null : at; };
+    const valueOf = (a: Application, key: string): SortValue => {
+      if (key === 'name') return fullName(a);
+      if (key === 'wants') return a.programPreference;
+      if (key === 'email') return a.email;
+      if (key === 'phone') return a.phone;
+      if (key === 'applied') return new Date(a.createdAt).getTime();
+      if (key === 'level') return placeIn(levels, a.level || a.selfSelectedLevel);
+      if (key === 'stage') return placeIn(Object.keys(STAGE_META), a.stage || 'added');
+      if (key === 'status') return placeIn(STATUS_TABS.map((t) => t.key), a.status);
+      if (key === 'score') return a.assessmentScore == null ? null : Number(a.assessmentScore);
+      const v = (a.responses || {})[key.slice(5)] as unknown;
+      return v == null || typeof v === 'number' ? v : typeof v === 'string' ? v.trim() : JSON.stringify(v);
+    };
+    return [...rows].sort((a, b) => (
+      (sort && compareValues(valueOf(a, sort.key), valueOf(b, sort.key), sort.dir))
+      || new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+    ));
+  }, [applications, statusFilter, levelFilter, decisionFilter, stageFilter, scoreFilter, levelFit, query, sort, passThreshold, cohort]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Headline numbers for the cohort (always the full set, not the filter).
   const stats = useMemo(() => {
@@ -1226,7 +1256,8 @@ export default function CohortReviewPage({ params }: { params: Promise<{ id: str
   // Paginate the filtered view — 305 rows in one DOM table is needlessly heavy.
   const PAGE_SIZE = 25;
   const [page, setPage] = useState(1);
-  useEffect(() => { setPage(1); }, [statusFilter, levelFilter, decisionFilter, stageFilter, scoreFilter, levelFit, query, sortBy]);
+  // A new order also drops the shift-click anchor: it pointed at a row number.
+  useEffect(() => { setPage(1); lastIndexRef.current = null; }, [statusFilter, levelFilter, decisionFilter, stageFilter, scoreFilter, levelFit, query, sort]);
   const pageCount = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const visible = useMemo(() => filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE), [filtered, page]);
   const filteredIds = useMemo(() => filtered.map((a) => a.id), [filtered]);
@@ -1280,11 +1311,15 @@ export default function CohortReviewPage({ params }: { params: Promise<{ id: str
     const saved = localStorage.getItem(`pathment-cohort-cols:${id}`);
     if (saved) { try { setVisibleCols(JSON.parse(saved)); } catch { /* keep defaults */ } }
   }, [id]);
-  const toggleCol = (key: string) => setVisibleCols((prev) => {
-    const next = prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key];
-    if (typeof window !== 'undefined') localStorage.setItem(`pathment-cohort-cols:${id}`, JSON.stringify(next));
-    return next;
-  });
+  const toggleCol = (key: string) => {
+    // Never leave the list ordered by a column that can no longer be seen.
+    if (sort?.key === key && visibleCols.includes(key)) setSort(null);
+    setVisibleCols((prev) => {
+      const next = prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key];
+      if (typeof window !== 'undefined') localStorage.setItem(`pathment-cohort-cols:${id}`, JSON.stringify(next));
+      return next;
+    });
+  };
   // Keep the admin's chosen order stable (as listed in availableColumns).
   const shownColumns = useMemo(
     () => availableColumns.filter((c) => visibleCols.includes(c.key)),
@@ -1313,23 +1348,23 @@ export default function CohortReviewPage({ params }: { params: Promise<{ id: str
       );
     }
     if (key === 'status') {
-      return <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium ${STATUS_CHIP[a.status]}`}>{a.status.replace(/_/g, ' ')}</span>;
+      return <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium whitespace-nowrap ${STATUS_CHIP[a.status]}`}>{a.status.replace(/_/g, ' ')}</span>;
     }
     if (key === 'stage') {
       return (
         <div>
           <StageChip stage={a.stage} />
-          {hasOwnTime(a) && <p className="mt-1 whitespace-nowrap text-[11px] text-amber-700 dark:text-amber-400" title="Their own assessment time, not the intake’s">{describeTimes(a.assessmentOpensAt, a.assessmentDeadline, intakeZone(cohort))}</p>}
+          {hasOwnTime(a) && <p className="mt-1 w-40 text-[11px] text-amber-700 dark:text-amber-400" title="Their own assessment time, not the intake’s">{describeTimes(a.assessmentOpensAt, a.assessmentDeadline, intakeZone(cohort))}</p>}
         </div>
       );
     }
     if (key === 'score') {
       return (
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-x-2">
           <span className="text-slate-700">{a.assessmentScore != null ? `${a.assessmentScore}${a.maxScore ? `/${a.maxScore}` : ''}` : '-'}</span>
           {passOf(a) === 'pass' && <span className="px-1.5 py-0.5 rounded-full bg-emerald-100 text-emerald-700 text-[10px] font-semibold">PASS</span>}
           {passOf(a) === 'fail' && <span className="px-1.5 py-0.5 rounded-full bg-rose-100 text-rose-700 text-[10px] font-semibold">FAIL</span>}
-          {a.aiOverall != null && <span title="The AI's overall opinion of this applicant, out of 100. It is not part of the score." className="whitespace-nowrap text-[10px] font-medium text-violet-600">AI fit {a.aiOverall}%</span>}
+          {a.aiOverall != null && <span title="The AI's overall opinion of this applicant, out of 100. It is not part of the score." className="w-full whitespace-nowrap text-[10px] font-medium text-violet-600">AI fit {a.aiOverall}%</span>}
         </div>
       );
     }
@@ -1338,7 +1373,7 @@ export default function CohortReviewPage({ params }: { params: Promise<{ id: str
       if (v == null || v === '') return '-';
       const text = typeof v === 'string' ? v : JSON.stringify(v);
       return /^https?:\/\//.test(text)
-        ? <a href={text} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()} className="text-brand-600 underline break-all">{text.length > 40 ? `${text.slice(0, 40)}…` : text}</a>
+        ? <a href={text} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()} className="whitespace-nowrap text-brand-600 underline">{text.length > 40 ? `${text.slice(0, 40)}…` : text}</a>
         : <span title={text}>{text.length > 60 ? `${text.slice(0, 60)}…` : text}</span>;
     }
     return '-';
@@ -1661,7 +1696,7 @@ export default function CohortReviewPage({ params }: { params: Promise<{ id: str
         </div>
       </div>
 
-      {/* Search + score / level / sort */}
+      {/* Search + score / level */}
       <div className="flex flex-wrap items-center gap-2">
         <div className="relative flex-1 min-w-56">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
@@ -1707,12 +1742,6 @@ export default function CohortReviewPage({ params }: { params: Promise<{ id: str
             const n = applications.filter((a) => (a.stage || 'added') === k).length;
             return n ? <option key={k} value={k}>{m.label} ({n})</option> : null;
           })}
-        </select>
-        <select value={sortBy} onChange={(e) => setSortBy(e.target.value as typeof sortBy)} className="px-3 py-2 border border-slate-200 rounded-lg text-sm bg-card focus:outline-none focus:ring-2 focus:ring-brand-500">
-          <option value="recent">Newest first</option>
-          <option value="score_desc">Score: high → low</option>
-          <option value="score_asc">Score: low → high</option>
-          <option value="name">Name A–Z</option>
         </select>
         <span className="text-xs text-slate-500 tabular-nums">
           {filtered.length} of {applications.length}
@@ -1763,29 +1792,31 @@ export default function CohortReviewPage({ params }: { params: Promise<{ id: str
         </div>
       ) : (
         <div className="overflow-hidden rounded-2xl border border-slate-200 bg-card">
+          {/* Any number of columns can be shown: the table scrolls sideways, and the row's action stays in view. */}
+          <div className="overflow-x-auto">
           <table className="w-full text-sm">
             <thead className="bg-slate-50 text-slate-500">
               <tr>
-                <th className="w-10 px-4 py-3 text-right font-medium text-slate-400 tabular-nums">#</th>
-                <th className="w-10 px-4 py-3">
+                <th className="w-10 px-3 py-3 text-right font-medium text-slate-400 tabular-nums">#</th>
+                <th className="w-10 px-3 py-3">
                   <button onClick={toggleAll} title="Select all" className="text-slate-400 hover:text-brand-600 align-middle">
                     {allSelected ? <CheckSquare className="w-4 h-4 text-brand-600" /> : <Square className="w-4 h-4" />}
                   </button>
                 </th>
-                <th className="text-left font-medium px-4 py-3">Applicant</th>
+                <SortHeader label="Applicant" column="name" sort={sort} onSort={(key) => setSort((cur) => nextSort(cur, key))} />
                 {shownColumns.map((c) => (
-                  <th key={c.key} className="text-left font-medium px-4 py-3 whitespace-nowrap">{c.label}</th>
+                  <SortHeader key={c.key} label={c.label} column={c.key} sort={sort} onSort={(key) => setSort((cur) => nextSort(cur, key))} />
                 ))}
-                <th className="px-4 py-3"></th>
+                <th className="relative right-0 sm:sticky sm:shadow-[inset_1px_0_0_var(--color-slate-200)] bg-slate-50 px-3 py-3"><span className="sr-only">Action</span></th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {visible.map((a, i) => {
                 const globalIndex = (page - 1) * PAGE_SIZE + i;
                 return (
-                <tr key={a.id} className={`hover:bg-slate-50 cursor-pointer ${selected.has(a.id) ? 'bg-brand-50/40' : ''}`} onClick={() => setOpen(a)}>
-                  <td className="px-4 py-3 text-right text-xs text-slate-400 tabular-nums">{globalIndex + 1}</td>
-                  <td className="px-4 py-3" onClick={(e) => e.stopPropagation()}>
+                <tr key={a.id} className={`group hover:bg-slate-50 cursor-pointer ${selected.has(a.id) ? 'bg-brand-50/40' : ''}`} onClick={() => setOpen(a)}>
+                  <td className="px-3 py-3 text-right text-xs text-slate-400 tabular-nums">{globalIndex + 1}</td>
+                  <td className="px-3 py-3" onClick={(e) => e.stopPropagation()}>
                     <button
                       onClick={(e) => toggleOne(a.id, globalIndex, e.shiftKey)}
                       title="Click to select · Shift-click to select a range"
@@ -1794,14 +1825,14 @@ export default function CohortReviewPage({ params }: { params: Promise<{ id: str
                       {selected.has(a.id) ? <CheckSquare className="w-4 h-4 text-brand-600" /> : <Square className="w-4 h-4" />}
                     </button>
                   </td>
-                  <td className="px-4 py-3">
+                  <td className="px-3 py-3">
                     <p className="font-medium text-slate-900">{fullName(a)}</p>
                     <p className="text-xs text-slate-500">{a.email}</p>
                   </td>
                   {shownColumns.map((c) => (
-                    <td key={c.key} className="px-4 py-3 text-slate-600 max-w-xs">{renderCell(a, c.key)}</td>
+                    <td key={c.key} className="px-3 py-3 text-slate-600 max-w-xs">{renderCell(a, c.key)}</td>
                   ))}
-                  <td className="px-4 py-3 text-right">
+                  <td className="relative right-0 sm:sticky sm:shadow-[inset_1px_0_0_var(--color-slate-200)] bg-card px-3 py-3 text-right group-hover:bg-slate-50">
                     {hasSubmitted(a)
                       ? <Link href={reviewPath(id, a.id)} onClick={(e) => e.stopPropagation()} className="whitespace-nowrap text-brand-600 text-xs font-medium hover:underline">Review answers</Link>
                       : <span className="text-brand-600 text-xs font-medium">Open</span>}
@@ -1811,6 +1842,7 @@ export default function CohortReviewPage({ params }: { params: Promise<{ id: str
               })}
             </tbody>
           </table>
+          </div>
           {pageCount > 1 && (
             <div className="flex items-center justify-between border-t border-slate-200 px-4 py-3 text-sm">
               <span className="text-slate-500 tabular-nums">

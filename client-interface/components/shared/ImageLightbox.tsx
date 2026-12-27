@@ -1,9 +1,11 @@
 'use client';
 
+import { useEffect, useRef } from 'react';
 import * as DialogPrimitive from '@radix-ui/react-dialog';
 import { ChevronLeft, ChevronRight, Download, X } from 'lucide-react';
 import { Dialog, DialogClose, DialogDescription, DialogOverlay, DialogPortal, DialogTitle } from '@/components/ui/dialog';
 import { MEDIA_HEADER_BUTTON } from '@/components/shared/VideoPlayerModal';
+import { reviewNavigationAction } from '@/lib/utils/review-navigation-keys';
 import { downloadHref } from '@/lib/utils/url';
 import type { SubmissionFile } from '@/lib/types/submission';
 
@@ -41,6 +43,26 @@ export function ImageLightbox({
   canNext = true,
   positionLabel,
 }: ImageLightboxProps) {
+  const steps = useRef({ onPrev, onNext, canPrev, canNext });
+  useEffect(() => { steps.current = { onPrev, onNext, canPrev, canNext }; });
+
+  // Left / right move between images. Caught before the page underneath sees
+  // the key: a review drawer steps to another submission on the same arrows.
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      const action = reviewNavigationAction(e, e.target as HTMLElement | null);
+      if (!action) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const s = steps.current;
+      if (action === 'previous' && s.canPrev) s.onPrev?.();
+      if (action === 'next' && s.canNext) s.onNext?.();
+    };
+    document.addEventListener('keydown', onKey, true);
+    return () => document.removeEventListener('keydown', onKey, true);
+  }, [open]);
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogPortal>
@@ -72,7 +94,7 @@ export function ImageLightbox({
 
           <div className="relative flex min-h-[40vh] items-center justify-center bg-black p-4">
             {onPrev && (
-              <button type="button" onClick={onPrev} disabled={!canPrev} aria-label="Previous image" className={`${ARROW} left-3`}>
+              <button type="button" onClick={onPrev} disabled={!canPrev} aria-label="Previous image" aria-keyshortcuts="ArrowLeft" className={`${ARROW} left-3`}>
                 <ChevronLeft className="h-6 w-6" />
               </button>
             )}
@@ -81,7 +103,7 @@ export function ImageLightbox({
             <img src={file.fileUrl} alt={file.fileName} className="max-h-[72vh] max-w-full rounded-lg object-contain" />
 
             {onNext && (
-              <button type="button" onClick={onNext} disabled={!canNext} aria-label="Next image" className={`${ARROW} right-3`}>
+              <button type="button" onClick={onNext} disabled={!canNext} aria-label="Next image" aria-keyshortcuts="ArrowRight" className={`${ARROW} right-3`}>
                 <ChevronRight className="h-6 w-6" />
               </button>
             )}

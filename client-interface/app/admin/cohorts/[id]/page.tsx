@@ -4,6 +4,7 @@ import { forwardRef, use, useCallback, useEffect, useImperativeHandle, useMemo, 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { hasSubmitted, intakeCounts } from '@/lib/assessments/intake-counts';
+import { rowActions, type RowAction } from '@/lib/assessments/row-actions';
 import { compareValues, nextSort, type ColumnSort, type SortValue } from '@/lib/assessments/applicant-sort';
 import { workspacePath } from '@/lib/services/workspace-scope';
 import { toast } from 'sonner';
@@ -11,7 +12,7 @@ import {
   ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ArrowUpDown, Upload, Loader2, X, CheckCircle2, XCircle,
   Mail, Phone, Check, Link2, Copy, Power, ClipboardCheck, Pencil, Eye, CopyPlus, FormInput, Plus, Bot,
   Trash2, CalendarRange, Layers, RefreshCw, CheckSquare, Square, Search, Settings, ChevronDown, Columns3,
-  FileText, Send, AlertTriangle, PenLine, type LucideIcon,
+  FileText, Send, AlertTriangle, PenLine, MoreHorizontal, UserRound, ListChecks, Maximize2, type LucideIcon,
 } from 'lucide-react';
 import {
   useCohortApplications,
@@ -26,6 +27,8 @@ import { IntakeScoreToolbar } from '@/components/admin/IntakeScoreToolbar';
 import { LevelCriteriaEditor } from '@/components/admin/LevelCriteriaEditor';
 import { IntakeAutomationPanel } from '@/components/admin/IntakeAutomationPanel';
 import { Drawer } from '@/components/shared/Drawer';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { useConfirm } from '@/lib/context/ConfirmContext';
 import { tzList } from '@/components/shared/LocationPicker';
 import { DeleteWithPreview } from '@/components/admin/DeleteWithPreview';
 import { SelectMenu, type SelectOption } from '@/components/shared/SelectMenu';
@@ -166,13 +169,93 @@ function fullName(a: Application) {
   return `${a.firstName ?? ''} ${a.lastName ?? ''}`.trim() || a.email;
 }
 
+/** Email one person their assessment link, and say what happened. */
+async function emailAssessment(app: Application) {
+  try {
+    const res: { data?: { sent: { email: string; warning?: string }[]; skipped: { email?: string; reason: string }[] } } = await applicationApi.sendAssessment(app.cohortId, [app.id]);
+    const out = res?.data;
+    const warning = out?.sent[0]?.warning;
+    if (!out?.sent.length) toast.error(out?.skipped[0]?.reason || 'Not sent');
+    else if (warning) toast.message(`The email to ${app.email} wasn't delivered. Check the address and resend. ${warning.replace(/^Email not delivered /, '')}`);
+    else toast.success(`Assessment sent to ${app.email}`);
+  } catch (e) {
+    toast.error(extractApiErrorMessage(e, 'Could not send the assessment'));
+  }
+}
+
+const ROW_ACTION: Record<RowAction, { label: string; icon: LucideIcon }> = {
+  mark: { label: 'Mark', icon: PenLine },
+  review: { label: 'Review', icon: PenLine },
+  view: { label: 'View', icon: Eye },
+  send: { label: 'Send', icon: Send },
+  profile: { label: 'See their profile', icon: UserRound },
+  progress: { label: 'Progress and notes', icon: ListChecks },
+  full_screen: { label: 'Review in full screen', icon: Maximize2 },
+  accept: { label: 'Accept and invite', icon: CheckCircle2 },
+  reject: { label: 'Reject', icon: XCircle },
+  remove: { label: 'Remove from intake', icon: Trash2 },
+};
+
+/** The next step for one person as a button, and the rest in a menu. */
+function RowActions({ app, busy, onPick }: { app: Application; busy: boolean; onPick: (action: RowAction) => void }) {
+  const { main, look, change } = rowActions(app);
+  const Main = ROW_ACTION[main].icon;
+  const item = (key: RowAction) => {
+    const Icon = ROW_ACTION[key].icon;
+    return (
+      <DropdownMenuItem key={key} variant={key === 'reject' || key === 'remove' ? 'destructive' : 'default'} onSelect={() => onPick(key)} className="cursor-pointer gap-2.5 px-2.5 py-2">
+        <Icon className="h-4 w-4" />{key === 'send' ? (app.assessmentInvitedAt ? 'Send the assessment again' : 'Send the assessment') : ROW_ACTION[key].label}
+      </DropdownMenuItem>
+    );
+  };
+  return (
+    <div className="flex items-center gap-1">
+      <button type="button" disabled={busy} onClick={() => onPick(main)} aria-label={`${ROW_ACTION[main].label} ${fullName(app)}`}
+        className={`inline-flex min-w-21 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 py-1.5 text-xs font-medium disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 ${main === 'mark' || main === 'send'
+          ? 'border-brand-600 bg-brand-600 text-white hover:bg-brand-700' : 'border-slate-200 bg-card text-slate-700 hover:border-brand-300 hover:text-brand-700'}`}>
+        {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Main className="h-3.5 w-3.5" />}{ROW_ACTION[main].label}
+      </button>
+      {look.length + change.length > 0 && (
+        <DropdownMenu modal={false}>
+          <DropdownMenuTrigger disabled={busy} aria-label={`More actions for ${fullName(app)}`}
+            className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900 data-[state=open]:bg-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 disabled:opacity-50">
+            <MoreHorizontal className="h-4 w-4" />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="w-56">
+            {look.map(item)}
+            {look.length > 0 && change.length > 0 && <DropdownMenuSeparator />}
+            {change.map(item)}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
+    </div>
+  );
+}
+
+/** Whether an element's content is wider than it, so it scrolls sideways. */
+function useOverflows() {
+  const [overflows, setOverflows] = useState(false);
+  const ref = useCallback((el: HTMLDivElement | null) => {
+    if (!el) return;
+    const measure = () => setOverflows(el.scrollWidth > el.clientWidth + 1);
+    const watch = new ResizeObserver(measure);
+    watch.observe(el);
+    if (el.firstElementChild) watch.observe(el.firstElementChild);
+    return () => watch.disconnect();
+  }, []);
+  return [ref, overflows] as const;
+}
+
+/** Where the card opens: a tab, or straight at a decision. */
+interface CardStart { tab?: CardTab; asking?: 'reject' | 'remove' }
 type CardTab = 'profile' | 'assessment' | 'proctoring' | 'progress';
 
 /** One applicant: who they are, what they answered, how the attempt went, and where they stand. */
 function ApplicationDrawer({
-  app, cohort, fields, place: listPlace, onStep, onClose, onUpdate, onAccept, onReject, levels, levelLabel, onRemoved, onUpdated,
+  app, start, cohort, fields, place: listPlace, onStep, onClose, onUpdate, onAccept, onReject, levels, levelLabel, onRemoved, onUpdated,
 }: {
   app: Application;
+  start?: CardStart;
   /** For the assessment times everyone in the intake shares. */
   cohort: IntakeTimes;
   /** The intake's form, for the questions behind their answers. */
@@ -197,12 +280,12 @@ function ApplicationDrawer({
   const [score, setScore] = useState(app.assessmentScore != null ? String(app.assessmentScore) : '');
   const [notes, setNotes] = useState(app.reviewerNotes ?? '');
   const [busy, setBusy] = useState(false);
-  const [rejecting, setRejecting] = useState(false);
+  const [rejecting, setRejecting] = useState(start?.asking === 'reject');
   const [rejectReason, setRejectReason] = useState('');
   const [decReason, setDecReason] = useState(app.decisionReason ?? '');
   const decided = app.status === 'accepted' || app.status === 'rejected' || app.status === 'removed';
   const removed = app.status === 'removed';
-  const [removing, setRemoving] = useState(false);
+  const [removing, setRemoving] = useState(start?.asking === 'remove');
   const stopRemoving = useCallback(() => setRemoving(false), []);
   const removeButton = (
     <button onClick={() => setRemoving(true)} disabled={busy}
@@ -255,7 +338,7 @@ function ApplicationDrawer({
   }
 
   // A tab chosen by hand is kept from person to person.
-  const [tab, setTab] = useState<CardTab | null>(null);
+  const [tab, setTab] = useState<CardTab | null>(start?.tab ?? null);
   const hasPaper = detail ? !!(detail.submission && detail.assessment) : hasSubmitted(app);
   const hasProctoring = detail ? hasPaper && !!detail.assessment.proctored : hasPaper && tab === 'proctoring';
   const tabs: { key: CardTab; label: string }[] = [
@@ -304,21 +387,10 @@ function ApplicationDrawer({
   const [sending, setSending] = useState(false);
   const sendAssessment = async () => {
     setSending(true);
-    try {
-      const res: { data?: { sent: { email: string; warning?: string }[]; skipped: { email?: string; reason: string }[] } } = await applicationApi.sendAssessment(app.cohortId, [app.id]);
-      const out = res?.data;
-      const warning = out?.sent[0]?.warning;
-      if (out?.sent.length) {
-        if (warning) toast.message(`The email to ${app.email} wasn't delivered. Check the address and resend. ${warning.replace(/^Email not delivered /, '')}`);
-        else toast.success(`Assessment sent to ${app.email}`);
-      } else toast.error(out?.skipped[0]?.reason || 'Not sent');
-      reloadDetail();
-      onUpdated?.();
-    } catch (e) {
-      toast.error(extractApiErrorMessage(e, 'Could not send the assessment'));
-    } finally {
-      setSending(false);
-    }
+    await emailAssessment(app);
+    setSending(false);
+    reloadDetail();
+    onUpdated?.();
   };
   const closedForPipeline = ['removed', 'rejected', 'withdrawn', 'accepted'].includes(app.status);
   const submittedAlready = detail ? !!detail.submission && detail.submission.status !== 'in_progress' : hasSubmitted(app);
@@ -1265,6 +1337,10 @@ export default function CohortReviewPage({ params }: { params: Promise<{ id: str
   // Who Previous and Next go through: the list as it was when the card opened,
   // so scoring somebody can't drop them from a filtered list mid-way.
   const [queue, setQueue] = useState<string[]>([]);
+  const [start, setStart] = useState<CardStart>({});
+  const [acting, setActing] = useState<string | null>(null);
+  const [tableRef, tableOverflows] = useOverflows();
+  const confirm = useConfirm();
   const [selected, setSelected] = useState<Set<string>>(new Set());
   // Settings open in a drawer now, so the open state is deliberately NOT
   // remembered: a sheet that reopens itself on every visit is in the way.
@@ -1489,7 +1565,7 @@ export default function CohortReviewPage({ params }: { params: Promise<{ id: str
     if (key === 'score') {
       return (
         <div className="flex flex-wrap items-center gap-x-2">
-          <span className="text-slate-700">{a.assessmentScore != null ? `${a.assessmentScore}${a.maxScore ? `/${a.maxScore}` : ''}` : '-'}</span>
+          <span className="text-slate-700">{a.assessmentScore != null ? `${Number(a.assessmentScore)}${a.maxScore ? `/${Number(a.maxScore)}` : ''}` : '-'}</span>
           {passOf(a) === 'pass' && <span className="px-1.5 py-0.5 rounded-full bg-emerald-100 text-emerald-700 text-[10px] font-semibold">PASS</span>}
           {passOf(a) === 'fail' && <span className="px-1.5 py-0.5 rounded-full bg-rose-100 text-rose-700 text-[10px] font-semibold">FAIL</span>}
           {a.aiOverall != null && <span title="The AI's overall opinion of this applicant, out of 100. It is not part of the score." className="w-full whitespace-nowrap text-[10px] font-medium text-violet-600">AI fit {a.aiOverall}%</span>}
@@ -1542,6 +1618,24 @@ export default function CohortReviewPage({ params }: { params: Promise<{ id: str
   const liveOpen = open ? applications.find((a) => a.id === open.id) ?? open : null;
   const people = liveOpen ? queue.flatMap((qid) => applications.find((a) => a.id === qid) ?? []) : [];
   const openAt = liveOpen ? people.findIndex((a) => a.id === liveOpen.id) : -1;
+  const openCard = (a: Application, at: CardStart = {}) => { setQueue(filteredIds); setStart(at); setOpen(a); };
+  const act = async (a: Application, action: RowAction) => {
+    if (action === 'mark' || action === 'review') return openCard(a, { tab: 'assessment' });
+    if (action === 'view') return openCard(a);
+    if (action === 'profile' || action === 'progress') return openCard(a, { tab: action });
+    if (action === 'reject' || action === 'remove') return openCard(a, { asking: action });
+    if (action === 'full_screen') return router.push(reviewPath(id, a.id));
+    // The two that send an email ask first.
+    const ok = await confirm(action === 'accept'
+      ? { title: `Accept ${fullName(a)}?`, description: `They are emailed an invitation to the programme now, at ${a.email}.`, confirmLabel: 'Accept and invite' }
+      : { title: `Send ${fullName(a)} the assessment?`, description: `Their private link is emailed now, to ${a.email}.`, confirmLabel: 'Send the email' });
+    if (!ok) return;
+    setActing(a.id);
+    try {
+      if (action === 'accept') await acceptApplication(a.id);
+      else { await emailAssessment(a); await refetch(); }
+    } finally { setActing(null); }
+  };
   const goTo = (to?: Application) => to && (() => {
     setOpen(to);
     // The table behind turns to their page, so closing the card leaves you where you got to.
@@ -1929,7 +2023,7 @@ export default function CohortReviewPage({ params }: { params: Promise<{ id: str
       ) : (
         <div className="overflow-hidden rounded-2xl border border-slate-200 bg-card">
           {/* Any number of columns can be shown: the table scrolls sideways, and the row's action stays in view. */}
-          <div className="overflow-x-auto">
+          <div ref={tableRef} className="overflow-x-auto">
           <table className="w-full text-sm">
             <thead className="bg-slate-50 text-slate-500">
               <tr>
@@ -1943,14 +2037,14 @@ export default function CohortReviewPage({ params }: { params: Promise<{ id: str
                 {shownColumns.map((c) => (
                   <SortHeader key={c.key} label={c.label} column={c.key} sort={sort} onSort={(key) => setSort((cur) => nextSort(cur, key))} />
                 ))}
-                <th className="relative right-0 sm:sticky sm:shadow-[inset_1px_0_0_var(--color-slate-200)] bg-slate-50 px-3 py-3"><span className="sr-only">Action</span></th>
+                <th className={`relative right-0 sm:sticky bg-slate-50 px-3 py-3 text-left font-medium ${tableOverflows ? 'sm:shadow-[inset_1px_0_0_var(--color-slate-200)]' : ''}`}>Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {visible.map((a, i) => {
                 const globalIndex = (page - 1) * PAGE_SIZE + i;
                 return (
-                <tr key={a.id} className={`group hover:bg-slate-50 cursor-pointer ${selected.has(a.id) ? 'bg-brand-50/40' : ''}`} onClick={() => { setQueue(filteredIds); setOpen(a); }}>
+                <tr key={a.id} className={`group hover:bg-slate-50 cursor-pointer ${selected.has(a.id) ? 'bg-brand-50/40' : ''}`} onClick={() => openCard(a)}>
                   <td className="px-3 py-3 text-right text-xs text-slate-400 tabular-nums">{globalIndex + 1}</td>
                   <td className="px-3 py-3" onClick={(e) => e.stopPropagation()}>
                     <button
@@ -1968,10 +2062,8 @@ export default function CohortReviewPage({ params }: { params: Promise<{ id: str
                   {shownColumns.map((c) => (
                     <td key={c.key} className="px-3 py-3 text-slate-600 max-w-xs">{renderCell(a, c.key)}</td>
                   ))}
-                  <td className="relative right-0 sm:sticky sm:shadow-[inset_1px_0_0_var(--color-slate-200)] bg-card px-3 py-3 text-right group-hover:bg-slate-50">
-                    {hasSubmitted(a)
-                      ? <Link href={reviewPath(id, a.id)} onClick={(e) => e.stopPropagation()} className="whitespace-nowrap text-brand-600 text-xs font-medium hover:underline">Review answers</Link>
-                      : <span className="text-brand-600 text-xs font-medium">Open</span>}
+                  <td onClick={(e) => e.stopPropagation()} className={`relative right-0 cursor-default sm:sticky bg-card px-3 py-3 group-hover:bg-slate-50 ${tableOverflows ? 'sm:shadow-[inset_1px_0_0_var(--color-slate-200)]' : ''}`}>
+                    <RowActions app={a} busy={acting === a.id} onPick={(action) => void act(a, action)} />
                   </td>
                 </tr>
                 );
@@ -1997,6 +2089,7 @@ export default function CohortReviewPage({ params }: { params: Promise<{ id: str
       {liveOpen && (
         <ApplicationDrawer
           app={liveOpen}
+          start={start}
           cohort={cohort || {}}
           fields={cohort?.intakeFormSchema as { key: string; label: string }[] | undefined}
           place={{ at: openAt + 1, total: people.length }}

@@ -34,6 +34,18 @@ socket, listens for new/delivered/read/reaction events, renders:
   clan and so were previously unreachable to reply to.
 - Open a conversation → messages mark read → the sender's ticks flip blue in real time.
 
+## What the chat list says
+The line under each name is the last thing that happened (`conversation-preview.ts` on the web,
+`features/messaging/rows.ts` in the app):
+- **Their message:** "Ali: Thanks". First name only.
+- **Your message:** no name. The web shows its ticks.
+- **A reaction newer than the last message:** "Ali reacted 👍 to “Thanks”", or "You reacted…".
+  Sending a new message replaces it; taking the reaction back returns the last message.
+
+`GET /conversations` sends this as `lastReaction`, null when the last message is newer. It never
+moves the chat up the list or counts as unread. `message:reaction` goes to both people's user
+rooms in a direct chat, so the list updates without the chat being open.
+
 ## Where a message comes from (clan context)
 Every direct conversation carries `context`: the other person's clan and programme, as the
 reader may see them. It shows under the name in the chat header and in the conversation list;

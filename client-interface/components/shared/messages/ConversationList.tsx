@@ -7,6 +7,7 @@ import { Archive, ArchiveRestore, Filter, MessageSquare, MoreVertical, RefreshCw
 import type { ConversationSummary, SearchableUser } from '@/lib/types/messaging';
 import UserSearchCombobox from './UserSearchCombobox';
 import ConversationContextLabel from './ConversationContextLabel';
+import { conversationPreview } from '@/lib/utils/conversation-preview';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -18,6 +19,8 @@ export type ConversationTab = 'all' | 'unread' | 'archived' | 'discussions';
 
 interface ConversationListProps {
   conversations: ConversationSummary[];
+  /** Whoever is reading, so their own messages carry no name. */
+  currentUserId?: string | null;
   selectedConversationId: string | null;
   onSelectConversation: (id: string) => void;
   role: 'admin' | 'mentor' | 'mentee';
@@ -64,6 +67,7 @@ function conversationTime(iso?: string): string {
 
 export default function ConversationList({
   conversations,
+  currentUserId,
   selectedConversationId,
   onSelectConversation,
   role,
@@ -241,6 +245,7 @@ export default function ConversationList({
             const title = fullName || participant?.email || 'System Conversation';
             const isSelected = selectedConversationId === conversation.id;
             const hasUnread = conversation.unreadCount > 0;
+            const preview = conversationPreview(conversation, currentUserId);
 
             return (
               <div
@@ -335,7 +340,7 @@ export default function ConversationList({
                   )}
                   <div className="flex items-center justify-between gap-2">
                     <p className={`text-xs truncate flex items-center gap-1 ${hasUnread ? 'font-medium text-slate-800 dark:text-slate-200' : 'text-slate-500 dark:text-slate-400'}`}>
-                      {conversation.lastMessage?.senderId && conversation.lastMessage.senderId !== participant?.id && (() => {
+                      {preview.ticks && conversation.lastMessage && (() => {
                         const isRead = Boolean(conversation.lastMessage.isRead || conversation.lastMessage.readAt);
                         const isDelivered = Boolean(conversation.lastMessage.deliveredAt);
                         if (isRead) {
@@ -358,7 +363,10 @@ export default function ConversationList({
                           </span>
                         );
                       })()}
-                      <span className="truncate">{conversation.lastMessage?.messageText || 'No messages yet'}</span>
+                      <span className="truncate">
+                        {preview.sender && <span className="font-medium text-slate-700 dark:text-slate-300">{preview.sender}: </span>}
+                        {preview.text}
+                      </span>
                     </p>
                     {hasUnread && (
                       <span className="min-w-4 h-4 px-1 rounded-full bg-brand-600 text-white text-[10px] font-bold flex items-center justify-center shrink-0">

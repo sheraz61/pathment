@@ -353,6 +353,7 @@ export default function MessageCenter({ role }: MessageCenterProps) {
             return {
               ...c,
               lastMessage: incomingMessage,
+              lastReaction: null,
               lastMessageAt: incomingMessage.createdAt,
               unreadCount:
                 incomingConversationId === selectedConversationIdRef.current
@@ -395,6 +396,9 @@ export default function MessageCenter({ role }: MessageCenterProps) {
       setMessages((prev) =>
         prev.map((m) => (m.id === payload.messageId ? { ...m, reactions: payload.reactions } : m))
       );
+      // The list says who reacted last. Taking a reaction back changes that too,
+      // so the server is asked instead of guessing. The next event tries again.
+      loadConversations().catch(() => {});
     };
 
     const onAiDraftNew = (payload: { draft: any }) => {
@@ -543,7 +547,7 @@ export default function MessageCenter({ role }: MessageCenterProps) {
     setConversations((prev) =>
       prev.map((c) =>
         c.id === selectedConversationId
-          ? { ...c, lastMessage: optimisticMessage, lastMessageAt: optimisticMessage.createdAt }
+          ? { ...c, lastMessage: optimisticMessage, lastReaction: null, lastMessageAt: optimisticMessage.createdAt }
           : c
       )
     );
@@ -788,6 +792,7 @@ export default function MessageCenter({ role }: MessageCenterProps) {
         >
           <ConversationList
             conversations={activeTab === 'archived' ? archivedConversations : visibleConversations}
+            currentUserId={user?.id}
             allCount={visibleConversations.length}
             archivedCount={archivedConversations.length}
             selectedConversationId={selectedConversationId}

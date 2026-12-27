@@ -143,11 +143,16 @@ exports.toggleReaction = catchAsync(async (req, res) => {
   const { emoji } = req.body;
   const result = await messagingService.toggleReaction(req.user.id, messageId, emoji);
 
-  emitToConversation(result.conversationId, 'message:reaction', {
+  const payload = {
     conversationId: result.conversationId,
     messageId: result.messageId,
     reactions: result.reactions
-  });
+  };
+  if (result.participantIds.length) {
+    result.participantIds.forEach((userId) => emitToUser(userId, 'message:reaction', payload));
+  } else {
+    emitToConversation(result.conversationId, 'message:reaction', payload);
+  }
 
   res.status(200).json(successResponse('Reaction updated', { messageId: result.messageId, reactions: result.reactions }));
 });

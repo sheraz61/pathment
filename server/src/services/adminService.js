@@ -8,6 +8,7 @@ const notificationOrchestrator = require('./notificationOrchestrator');
 const { NOTIFICATION_EVENTS } = require('../config/notificationMatrix');
 const { createAuditLog } = require('../utils/auditContext');
 const { inviteLink } = require('../utils/links');
+const { PERMISSIONS } = require('../config/permissions');
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -116,11 +117,14 @@ class AdminService {
       { where: { email: normalizedEmail, role, usedAt: null, revokedAt: null, expiresAt: { [Op.lte]: new Date() } } }
     );
 
-    const placement = await this._resolveInvitePlacement({
-      role,
-      program: inviteData.programId ?? inviteData.program,
-      clan: inviteData.clanId ?? inviteData.clan
-    });
+    // An "invite with access" carries a role instead of a placement, so it is
+    // the one kind that may legitimately have no program or clan.
+    const pendingGrants = options.pendingGrants || [];
+    const program = inviteData.programId ?? inviteData.program;
+    const clan = inviteData.clanId ?? inviteData.clan;
+    const placement = pendingGrants.length && !program && !clan
+      ? { programId: null, clanId: null, programName: null, clanName: null }
+      : await this._resolveInvitePlacement({ role, program, clan });
 
     const rawToken = generateRandomToken();
     const tokenHash = hashToken(rawToken);
@@ -136,7 +140,8 @@ class AdminService {
         programId: placement.programId,
         clanId: placement.clanId,
         // Set when the invite is issued from an accepted application.
-        cohortId: inviteData.cohortId || null
+        cohortId: inviteData.cohortId || null,
+        ...(pendingGrants.length ? { metadata: { pendingGrants } } : {})
       });
     } catch (e) {
       // The partial unique index (migration 082) is the last line of defence: if
@@ -172,7 +177,8 @@ class AdminService {
       whatsappLink = clan?.whatsappGroupLink || null;
     }
 
-    const emailDelivery = existingUser
+    // "Your application was accepted" only makes sense with a placement.
+    const emailDelivery = existingUser && placement.programId
       ? await notificationOrchestrator.sendProgramAcceptedEmail({
         email: invite.email,
         firstName: existingUser.firstName,
@@ -350,8 +356,8 @@ class AdminService {
   }
 
   /**
-   * Re-issue an invite from an existing one, reusing its email, role, placement
-   * and original TTL - so an expired or revoked invite can be sent again without
+   * Re-issue an invite from an existing one, reusing its email, role, placement,
+   * pre-assigned role grants and original TTL - so an expired or revoked invite can be sent again without
    * re-entering anything.
    *
    * Tokens are stored hashed, so the original link can never be recovered: a
@@ -369,6 +375,18 @@ class AdminService {
       throw new ValidationError(
         'This invite has already been used to create an account, so it cannot be resent'
       );
+    }
+
+    // Invites that hand out a role need the same permission as granting it.
+    // This route only asks for invite.create, and the response contains the new
+    // link, so without this an intake manager could reissue an admin invite.
+    const pendingGrants = Array.isArray(invite.metadata?.pendingGrants) ? invite.metadata.pendingGrants : [];
+    if (pendingGrants.length) {
+      const authzService = require('./authzService');
+      const resender = await models.User.findByPk(resentBy);
+      if (!(await authzService.can(resender, PERMISSIONS.ACCESS_MANAGE))) {
+        throw new AuthorizationError('This invite grants a role, so only someone who can manage access can resend it');
+      }
     }
 
     // Placement is stored as ids; a program or clan may have been deleted since.
@@ -419,7 +437,7 @@ class AdminService {
         resentBy,
         // A resend is a rotation of an invitation that already exists; whether
         // the person has an account since is not a reason to refuse it.
-        { notifyClanMentors: false, allowExistingUser: true }
+        { notifyClanMentors: false, allowExistingUser: true, pendingGrants }
       );
     } catch (e) {
       // Reissue failed (e.g. a newer active invite exists, or they registered in

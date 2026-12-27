@@ -166,6 +166,7 @@ class AuthService {
         const profile = invite.role === 'mentor' ? models.MentorProfile : models.MenteeProfile;
         await profile.findOrCreate({ where: { userId: actor.id }, transaction });
       }
+      const pendingGrants = Array.isArray(invite.metadata?.pendingGrants) ? invite.metadata.pendingGrants : [];
       let membership = null;
       // Already a mentee there: an existing account accepted from an intake is
       // placed in its round the moment it is accepted, before it ever opens the
@@ -188,8 +189,19 @@ class AuthService {
           where: { menteeId: actor.id, programId: invite.programId },
           defaults: { status: 'pending_match', enrolledAt: new Date() }, transaction,
         });
-      } else if (invite.role === 'mentor') {
+      } else if (invite.role === 'mentor' && !pendingGrants.length) {
         throw new ValidationError('A mentor invite must specify a clan');
+      }
+      // Apply pre-assigned roles, as registering through the invite does.
+      for (const g of pendingGrants) {
+        if (!g || !g.role) continue;
+        await models.RoleAssignment.findOrCreate({
+          where: {
+            organizationId, userId: actor.id, role: g.role,
+            scopeType: g.scopeType || 'org', scopeId: g.scopeId || null,
+          },
+          defaults: { grantedBy: invite.invitedBy }, transaction,
+        });
       }
       // An invitation issued from an intake application belongs to this account
       // now, so the applicant row points at it (the admin's intake list reads

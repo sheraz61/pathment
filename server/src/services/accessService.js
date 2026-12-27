@@ -399,7 +399,14 @@ class AccessService {
     const activeInvite = await models.RegistrationInvite.findOne({
       where: { email: normalizedEmail, usedAt: null, revokedAt: null, expiresAt: { [Op.gt]: new Date() } }
     });
-    if (activeInvite) throw new ConflictError('An active invite already exists for this email');
+    if (activeInvite) throw new ConflictError('This person already has an open invite. Resend or revoke it from the Invites page.');
+
+    // An expired invite is dead but still holds the active-unique slot (the
+    // index predicate ignores expiry), so retire it before issuing a new one.
+    await models.RegistrationInvite.update(
+      { revokedAt: new Date() },
+      { where: { email: normalizedEmail, role: baseRole, usedAt: null, revokedAt: null, expiresAt: { [Op.lte]: new Date() } } }
+    );
 
     const rawToken = generateRandomToken();
     const invite = await models.RegistrationInvite.create({
@@ -410,6 +417,13 @@ class AccessService {
       expiresAt: new Date(Date.now() + 72 * 60 * 60 * 1000),
       // Applied by authService.register once they sign up.
       metadata: { pendingGrants: [{ role, scopeType, scopeId: scopeId || null }] }
+    }).catch((e) => {
+      // Lost a race, or the slot is held by an invite this workspace cannot see
+      // (the index spans workspaces). Say so without naming another workspace.
+      if (e?.name === 'SequelizeUniqueConstraintError') {
+        throw new ConflictError('This email already has an open invite that could not be replaced. Check the Invites page, or contact support if it is not listed there.');
+      }
+      throw e;
     });
 
     await createAuditLog({

@@ -10,9 +10,12 @@ const handleSequelizeValidationError = (err) => {
   return e;
 };
 const handleSequelizeUniqueConstraintError = (err) => {
-  const field = err.errors?.[0]?.path || 'value';
-  const e = new AppError(`${field} already exists`, 409, 'CONFLICT');
-  e.errors = (err.errors || []).map((x) => ({ field: x.path, message: `${x.path} already exists` }));
+  // An index on an expression reports the SQL itself as the path, e.g.
+  // "lower(email::text)". Only a plain column name is fit to show anybody.
+  const fieldOf = (x) => (/^\w+$/.test(x?.path || '') ? x.path : null);
+  const messageFor = (field) => (field ? `${field} already exists` : 'A matching record already exists');
+  const e = new AppError(messageFor(fieldOf(err.errors?.[0])), 409, 'CONFLICT');
+  e.errors = (err.errors || []).map((x) => ({ field: fieldOf(x), message: messageFor(fieldOf(x)) }));
   return e;
 };
 const handleSequelizeForeignKeyConstraintError = () =>

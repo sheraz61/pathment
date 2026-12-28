@@ -27,6 +27,8 @@ export interface GivenAnswer {
   fileName?: string;
   videoUrl?: string;
   transcript?: string;
+  /** What the browser wrote live. Set once `transcript` was written from the recording instead. */
+  liveCaptions?: string;
   typedReason?: string;
 }
 

@@ -2,6 +2,11 @@ const OpenAI = require('openai');
 const config = require('../config');
 const { ValidationError } = require('../utils/errors/errorTypes');
 
+// One recording must never hold up the ones behind it.
+const FETCH_MS = 60 * 1000;
+const TRANSCRIBE_MS = 2 * 60 * 1000;
+const MAX_AUDIO_BYTES = 25 * 1024 * 1024; // what the transcription endpoints accept
+
 class GroqService {
   constructor() {
     // OpenAI clients are cached by `${baseURL}|${apiKey}` so we don't rebuild
@@ -59,25 +64,62 @@ class GroqService {
   }
 
 
+  /** The Whisper model a connection offers, or null when it can't take audio. */
+  _whisperModel(ai, openRouter) {
+    if (!ai?.enabled) return null;
+    const is = (name, host) => ai.provider === name || host.test(ai.baseURL || '');
+    if (is('groq', /groq\.com/i)) return 'whisper-large-v3';
+    if (is('openai', /api\.openai\.com/i)) return 'whisper-1';
+    if (openRouter && is('openrouter', /openrouter\.ai/i)) return 'openai/whisper-large-v3';
+    return null;
+  }
+
+  /** The connection and model to transcribe with, or null when there is none. */
+  async _transcriber(feature, userId, orgKey) {
+    const ai = await this._resolve(feature, userId, { orgKey });
+    // With a user, this may be their own key; the workspace's is among those below.
+    const model = this._whisperModel(ai, orgKey && !userId);
+    if (model) return { ai, model };
+    if (!orgKey) return null;
+    for (const cfg of await require('./aiConnectionService').workspaceConfigs()) {
+      const other = { enabled: true, client: this._clientFor(cfg.apiKey, cfg.baseURL), provider: cfg.provider, baseURL: cfg.baseURL };
+      const otherModel = this._whisperModel(other, true);
+      if (otherModel) return { ai: other, model: otherModel };
+    }
+    return null;
+  }
+
+  /** Can this workspace transcribe recordings at all? Asked before queueing any work. */
+  async canTranscribe(feature = 'assessment') {
+    return Boolean(await this._transcriber(feature, null, true));
+  }
+
   /**
    * Transcribe a recorded audio answer with Whisper — far more accurate than the
    * browser's live speech-to-text, which garbles accents and pronunciation. Uses
-   * the caller's resolved AI connection. Only Groq and OpenAI expose an
+   * the caller's resolved AI connection. Groq, OpenAI and OpenRouter expose an
    * OpenAI-compatible audio.transcriptions endpoint; for any other provider we
    * return null and the caller falls back to whatever transcript it already had.
+   *
+   * `orgKey` is admin-scoped work (see aiConnectionService): the workspace pays,
+   * and when its usual provider can't take audio, another workspace connection
+   * that can is used. OpenRouter is used for this work only, so a mentor's own
+   * OpenRouter key isn't spent on audio they never asked for.
    * @returns {Promise<string|null>} transcript text, or null if unavailable.
    */
-  async transcribeAudio({ audioUrl, userId = null, feature = 'feedback', prompt } = {}) {
+  async transcribeAudio({ audioUrl, userId = null, feature = 'feedback', prompt, language, orgKey = false } = {}) {
     if (!audioUrl) return null;
-    const ai = await this._resolve(feature, userId);
-    if (!ai.enabled) return null;
-    const isGroq = ai.provider === 'groq' || /groq\.com/i.test(ai.baseURL || '');
-    const isOpenAI = ai.provider === 'openai' || /api\.openai\.com/i.test(ai.baseURL || '');
-    const model = isGroq ? 'whisper-large-v3' : isOpenAI ? 'whisper-1' : null;
-    if (!model) return null; // provider can't transcribe audio via this endpoint
+    const found = await this._transcriber(feature, userId, orgKey);
+    if (!found) {
+      // For workspace work this must not look like a silent recording, which is also null.
+      if (orgKey) throw new Error('no AI connection in this workspace can take audio');
+      return null; // provider can't transcribe audio via this endpoint
+    }
+    const { ai, model } = found;
 
-    const resp = await fetch(audioUrl);
+    const resp = await fetch(audioUrl, { signal: AbortSignal.timeout(FETCH_MS) });
     if (!resp.ok) throw new Error(`could not fetch audio (${resp.status})`);
+    if (Number(resp.headers?.get('content-length')) > MAX_AUDIO_BYTES) throw new Error('the audio is too large to transcribe');
     const buf = Buffer.from(await resp.arrayBuffer());
     // Name the file for what it is: a video answer arrives as its mp3 audio track
     // (see proctoring/rules audioTrackUrl), a voice answer as the recorded webm/m4a.
@@ -93,8 +135,10 @@ class GroqService {
     const out = await ai.client.audio.transcriptions.create({
       file,
       model,
-      prompt: prompt || defaultPrompt,
-    });
+      // '' sends none: over silence, Whisper can repeat its prompt as if it was said.
+      ...(prompt === '' ? {} : { prompt: prompt || defaultPrompt }),
+      ...(language ? { language } : {}),
+    }, { timeout: TRANSCRIBE_MS });
     return (out?.text || '').trim() || null;
   }
 

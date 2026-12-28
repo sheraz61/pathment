@@ -186,6 +186,14 @@ class AIConnectionService {
     };
   }
 
+  /** Every workspace-wide connection that isn't failing, tested ones first. */
+  async workspaceConfigs() {
+    const rows = await models.AIConnection.findAll({ where: { ownerId: null }, order: [['created_at', 'DESC']] });
+    return rows.filter((r) => r.status !== 'error')
+      .sort((a, b) => (b.status === 'connected') - (a.status === 'connected'))
+      .map((r) => this._toConfig(r));
+  }
+
   async getQuota(user) {
     if (!(await require('./authzService').getCapabilities(user)).includes('mentor')) return null;
     const [profile] = await models.MentorStyleProfile.findOrCreate({

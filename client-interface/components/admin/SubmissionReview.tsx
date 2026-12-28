@@ -88,7 +88,7 @@ export function Answer({ q, a }: { q: MarkedQuestion; a: GivenAnswer }) {
           : <video controls playsInline preload="metadata" src={a.videoUrl} className="max-h-72 w-full rounded-lg bg-black" />}
         {a.transcript && (
           <details>
-            <summary className="cursor-pointer text-xs font-medium text-slate-600 hover:text-slate-900">Live captions</summary>
+            <summary className="cursor-pointer text-xs font-medium text-slate-600 hover:text-slate-900">{a.liveCaptions === undefined ? 'Live captions' : 'What they said'}</summary>
             <p className={`mt-1.5 ${text}`}>{a.transcript}</p>
           </details>
         )}

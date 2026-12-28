@@ -51,6 +51,13 @@ placement. See migration 031/043.
   gave, and refuse while an answer has no mark from either (it used to count as 0). The AI answers in
   points out of each question's worth, never a percentage; recordings with no transcript are transcribed
   first. Loading the screen also closes attempts whose clock ran out and that nobody came back to.
+- **What was said in a recording** is written from the recording a minute or two after submission
+  (`recordingTranscriptService`, run by `recordingTranscriptWorker`), because the browser's live captions
+  drop and mishear words. It replaces `answers[q].transcript`, keeps the captions in `liveCaptions`, and
+  notes the recording in `transcribedFrom` so a new take is done again. The captions stay when the
+  recording was cut off and they caught much more, or when it is silent. It needs a workspace AI
+  connection that takes audio (Groq, OpenAI or OpenRouter); without one the captions stay, and it keeps
+  trying for 7 days. Applicants can't set these fields.
 - Levels: `selfSelectedLevel` is what the applicant picked and never changes; `level` is what they
   are treated as and is overwritten by the automatic review; `recommendedLevel` is the review's own
   answer. The review is decided on the self-selected value, never on its own previous output, and it

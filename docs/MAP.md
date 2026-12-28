@@ -102,6 +102,7 @@ here — see **Known documentation drift**.
 | Course sync (15 min) | `src/workers/courseSyncWorker.js` | `COURSE_SYNC_DISABLED` |
 | People sync (`sync_runs`) | `src/workers/syncWorker.js` | `SYNC_WORKER_DISABLED` |
 | Outgoing webhooks | `src/workers/webhookWorker.js` | `WEBHOOK_WORKER_DISABLED` |
+| Assessment recording transcripts | `src/workers/recordingTranscriptWorker.js` | `RECORDING_TRANSCRIPT_WORKER_DISABLED` |
 | RAG ingestion + learning | `src/features/rag/workers/` | `RAG_WORKERS_DISABLED` |
 | Data retention | `src/workers/dataRetentionWorker.js` | opt-in: `DATA_RETENTION_ENABLED=true` |
 

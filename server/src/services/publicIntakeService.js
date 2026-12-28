@@ -708,9 +708,18 @@ class PublicIntakeService {
     };
   }
 
-  /** Answers the server holds that the browser must not overwrite: stored videos. */
+  /**
+   * Answers the server holds that the browser must not overwrite: stored videos.
+   * Nor may it say a recording was already transcribed (recordingTranscriptService),
+   * or put a recording on any other answer: the server fetches those addresses.
+   */
   _withServerVideos(questions, incoming, stored) {
-    const out = { ...(incoming || {}) };
+    const out = {};
+    for (const [id, given] of Object.entries(incoming || {})) {
+      if (!given || typeof given !== 'object' || Array.isArray(given)) { out[id] = given; continue; }
+      const { videoUrl, publicId, transcribedFrom, liveCaptions, ...answer } = given;
+      out[id] = answer;
+    }
     for (const q of questions) {
       if (q.type !== 'video' && q.type !== 'audio') continue;
       const keep = stored?.[q.id] || {};

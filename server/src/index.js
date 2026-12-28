@@ -195,6 +195,11 @@ async function start() {
       require('./workers/syncWorker').start();
     }
 
+    // Write what was said in assessment recordings, from the recording itself.
+    if (process.env.RECORDING_TRANSCRIPT_WORKER_DISABLED !== 'true') {
+      require('./workers/recordingTranscriptWorker').start();
+    }
+
     // Send outgoing webhooks (webhook_deliveries), with retries.
     if (process.env.WEBHOOK_WORKER_DISABLED !== 'true') {
       require('./workers/webhookWorker').start();

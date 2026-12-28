@@ -479,10 +479,11 @@ class AssessmentService {
     await Promise.all(questions.map(async (q) => {
       const a = answers[q.id] || {};
       if (!RECORDED.includes(q.type) || !a.videoUrl || this._answerText(q, a)) return;
+      if (a.transcribedFrom === a.videoUrl) return; // already listened to: nothing was said
       if (known?.[q.id]) { out[q.id] = known[q.id]; return; }
       try {
         const text = await require('./groqService').transcribeAudio({
-          audioUrl: require('../proctoring/rules').audioTrackUrl(a.videoUrl), userId, feature: 'assessment',
+          audioUrl: require('../proctoring/rules').audioTrackUrl(a.videoUrl), userId, feature: 'assessment', orgKey: true,
           prompt: 'An applicant answers an assessment question aloud, in English.',
         });
         if (text) out[q.id] = text.slice(0, 20000);

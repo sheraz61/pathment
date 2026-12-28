@@ -7,6 +7,7 @@ import { Check, ChevronDown, Clock, Download, ExternalLink, Loader2, Minus, PenL
 import { CodeEditor } from '@/components/shared/CodeEditor';
 import { QuestionText } from '@/components/shared/QuestionText';
 import { MarkPad } from '@/components/admin/MarkPad';
+import { RecordingPlayer } from '@/components/admin/RecordingPlayer';
 import { ProctorSummary } from '@/components/proctoring/ProctorSummary';
 import { useConfirm } from '@/lib/context/ConfirmContext';
 import { applicationApi } from '@/lib/services/intake-api';
@@ -83,9 +84,7 @@ export function Answer({ q, a }: { q: MarkedQuestion; a: GivenAnswer }) {
   if (a.videoUrl) {
     return (
       <div className="space-y-2">
-        {q.type === 'audio'
-          ? <audio controls preload="metadata" src={a.videoUrl} className="w-full" />
-          : <video controls playsInline preload="metadata" src={a.videoUrl} className="max-h-72 w-full rounded-lg bg-black" />}
+        <RecordingPlayer src={a.videoUrl} audioOnly={q.type === 'audio'} />
         {a.transcript && (
           <details>
             <summary className="cursor-pointer text-xs font-medium text-slate-600 hover:text-slate-900">{a.liveCaptions === undefined ? 'Live captions' : 'What they said'}</summary>

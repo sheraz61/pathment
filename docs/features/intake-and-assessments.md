@@ -58,6 +58,8 @@ placement. See migration 031/043.
   recording was cut off and they caught much more, or when it is silent. It needs a workspace AI
   connection that takes audio (Groq, OpenAI or OpenRouter); without one the captions stay, and it keeps
   trying for 7 days. Applicants can't set these fields.
+  Reviewers play recordings at 1x to 5x (`RecordingPlayer`); one choice covers every recording and is kept
+  in that browser.
 - Levels: `selfSelectedLevel` is what the applicant picked and never changes; `level` is what they
   are treated as and is overwritten by the automatic review; `recommendedLevel` is the review's own
   answer. The review is decided on the self-selected value, never on its own previous output, and it

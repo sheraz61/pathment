@@ -21,6 +21,7 @@ EXTENSION_HANDLED: 'extension_handled',
   COMMUNITY_REPLY: 'community_reply',
   COMMUNITY_KUDOS: 'community_kudos',
   COMMUNITY_ANSWER_ACCEPTED: 'community_answer_accepted',
+  COMMUNITY_HELP_ASKED: 'community_help_asked',
   COMPLETION_READY_FOR_SIGNOFF: 'completion_ready_for_signoff',
   PROGRAM_COMPLETED: 'program_completed',
   MENTOR_FEEDBACK_REQUESTED: 'mentor_feedback_requested',
@@ -266,6 +267,12 @@ const NOTIFICATION_MATRIX = {
     type: 'message',
     audience: 'any',
     preferenceKey: 'community_kudos',
+    channels: { inApp: true, email: false, chat: false }
+  },
+  [NOTIFICATION_EVENTS.COMMUNITY_HELP_ASKED]: {
+    type: 'message',
+    audience: 'any',
+    preferenceKey: 'community_help_asked',
     channels: { inApp: true, email: false, chat: false }
   },
   [NOTIFICATION_EVENTS.COMMUNITY_ANSWER_ACCEPTED]: {

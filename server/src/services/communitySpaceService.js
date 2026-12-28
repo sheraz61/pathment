@@ -378,9 +378,9 @@ class CommunitySpaceService {
     const others = memberIds.filter((id) => id !== user.id);
     if (!others.length) return [];
     const users = await models.User.findAll({
-      where: { id: { [Op.in]: others } }, attributes: ['id', 'firstName', 'lastName']
+      where: { id: { [Op.in]: others } }, attributes: ['id', 'firstName', 'lastName', 'profilePictureUrl']
     });
-    return users.map((u) => ({ id: u.id, name: fullName(u) }));
+    return users.map((u) => ({ id: u.id, name: fullName(u), avatarUrl: u.profilePictureUrl || null }));
   }
 }
 

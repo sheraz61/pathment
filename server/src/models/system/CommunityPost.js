@@ -94,6 +94,14 @@ module.exports = (sequelize, DataTypes) => {
       defaultValue: 0,
       field: 'comment_count'
     },
+    // Somebody a mentor asked to answer this question.
+    helperId: { type: DataTypes.UUID, allowNull: true, field: 'helper_id' },
+    helperAskedBy: { type: DataTypes.UUID, allowNull: true, field: 'helper_asked_by' },
+    helperAskedAt: { type: DataTypes.DATE, allowNull: true, field: 'helper_asked_at' },
+    // The roadmap step a question is about.
+    roadmapTaskId: { type: DataTypes.UUID, allowNull: true, field: 'roadmap_task_id' },
+    // A mentor's question for the week: at the top of the space until then.
+    promptUntil: { type: DataTypes.DATE, allowNull: true, field: 'prompt_until' },
     // ── Moderation / lifecycle ──────────────────────────────────────────
     pinnedAt: {
       type: DataTypes.DATE,
@@ -132,6 +140,8 @@ module.exports = (sequelize, DataTypes) => {
   CommunityPost.associate = (models) => {
     CommunityPost.belongsTo(models.User, { foreignKey: 'author_id', as: 'author' });
     CommunityPost.belongsTo(models.User, { foreignKey: 'to_id', as: 'recipient' });
+    CommunityPost.belongsTo(models.User, { foreignKey: 'helper_id', as: 'helper' });
+    if (models.RoadmapTask) CommunityPost.belongsTo(models.RoadmapTask, { foreignKey: 'roadmap_task_id', as: 'step' });
     CommunityPost.hasMany(models.CommunityReaction, { foreignKey: 'post_id', as: 'reactions' });
     if (models.CommunityComment) {
       CommunityPost.hasMany(models.CommunityComment, { foreignKey: 'post_id', as: 'comments' });

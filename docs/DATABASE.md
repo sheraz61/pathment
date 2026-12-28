@@ -873,6 +873,9 @@ erDiagram
         uuid scopeId
         text body
         bool resolved
+        uuid helperId FK "asked to answer"
+        uuid roadmapTaskId FK "step a question is about"
+        timestamp promptUntil "question for the week"
     }
     COMMUNITY_COMMENT {
         uuid id PK

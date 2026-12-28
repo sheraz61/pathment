@@ -16,6 +16,9 @@ router.get('/spaces', communityController.listSpaces);
 router.get('/members', communityController.members);
 router.get('/people', communityController.people);
 router.get('/leaderboard', communityController.leaderboard);
+// What needs a mentor in a space, and which roadmap steps a question can be about
+router.get('/pulse', communityController.pulse);
+router.get('/steps', communityController.steps);
 
 // Feed
 router.get('/feed', communityController.feed);
@@ -30,6 +33,8 @@ router.patch('/posts/:id', communityController.updatePost);
 router.delete('/posts/:id', communityController.deletePost);
 router.post('/posts/:id/pin', communityController.pinPost);
 router.post('/posts/:id/react', communityController.react);
+router.get('/posts/:id/helpers', communityController.helpers);
+router.post('/posts/:id/ask', communityController.askHelper);
 
 // Comments / threads
 router.get('/posts/:id/comments', communityController.listComments);

@@ -1,6 +1,7 @@
 const { Op } = require('sequelize');
 const { models, sequelize } = require('../db');
 const { ValidationError, AuthorizationError, NotFoundError, ClanFrozenError } = require('../utils/errors/errorTypes');
+const { listMenteeClans, clanScopedWhere } = require('./menteeClanScope');
 const spaceService = require('./communitySpaceService');
 const gamificationService = require('./gamificationService');
 const notificationOrchestrator = require('./notificationOrchestrator');
@@ -12,7 +13,9 @@ const initials = (u) => (u ? `${(u.firstName || '').charAt(0)}${(u.lastName || '
 /** What a post is drawn with: who wrote it, who it praises, and its reactions. */
 const postInclude = () => [
   { model: models.User, as: 'author', attributes: ['id', 'firstName', 'lastName', 'profilePictureUrl'] },
-  { model: models.User, as: 'recipient', attributes: ['id', 'firstName', 'lastName'] },
+  { model: models.User, as: 'recipient', attributes: ['id', 'firstName', 'lastName', 'profilePictureUrl'] },
+  { model: models.User, as: 'helper', attributes: ['id', 'firstName', 'lastName', 'profilePictureUrl'] },
+  { model: models.RoadmapTask, as: 'step', attributes: ['id', 'title'] },
   { model: models.CommunityReaction, as: 'reactions', attributes: ['userId', 'type'] }
 ];
 const photo = (u) => (u && u.profilePictureUrl) || null;
@@ -46,6 +49,10 @@ const parseReportReason = (reason) => {
   }
   return { category: null, categoryLabel: null, details: text };
 };
+
+/** How long a mentor's question for the week stays at the top. */
+const PROMPT_DAYS = 7;
+const isPrompt = (p) => Boolean(p.promptUntil && new Date(p.promptUntil) > new Date());
 
 // Points awarded by community activity (no-op for non-mentees, which have no profile).
 const POINTS = { KUDOS_RECEIVED: 15, ANSWER_ACCEPTED: 25 };
@@ -150,18 +157,52 @@ class CommunityService {
       attachments: p.attachments || [],
       at: p.createdAt,
       editedAt: p.editedAt || null,
-      pinned: Boolean(p.pinnedAt),
+      // The week's question is pinned for its week, for clients that only know pins.
+      pinned: Boolean(p.pinnedAt) || isPrompt(p),
+      forWeek: isPrompt(p),
       resolved: Boolean(p.resolved),
       acceptedCommentId: p.acceptedCommentId || null,
       commentCount: p.commentCount || 0,
       author: { id: p.author?.id, name: fullName(p.author), avatar: initials(p.author), avatarUrl: photo(p.author) },
-      recipient: p.recipient ? { id: p.recipient.id, name: fullName(p.recipient) } : null,
+      recipient: p.recipient ? { id: p.recipient.id, name: fullName(p.recipient), avatarUrl: photo(p.recipient) } : null,
+      step: p.step ? { id: p.step.id, title: p.step.title } : null,
+      helper: p.helper
+        ? { id: p.helper.id, name: fullName(p.helper), avatarUrl: photo(p.helper), askedById: p.helperAskedBy, askedAt: p.helperAskedAt }
+        : null,
       reactions: counts,
       myReactions: reactions.filter((r) => r.userId === userId).map((r) => r.type),
       mine: p.author?.id === userId,
       _toId: p.toId,
       _authorId: p.author?.id
     };
+  }
+
+  /** Mapped posts, each question with the reply that answered it. */
+  async _present(posts, userId) {
+    const ids = posts.map((p) => p.acceptedCommentId).filter(Boolean);
+    const answers = ids.length
+      ? await models.CommunityComment.findAll({
+        where: { id: { [Op.in]: ids }, deletedAt: null },
+        include: [{ model: models.User, as: 'author', attributes: ['id', 'firstName', 'lastName', 'profilePictureUrl'] }],
+      })
+      : [];
+    const byId = new Map(answers.map((c) => [c.id, {
+      id: c.id, body: c.body, author: { id: c.author?.id, name: fullName(c.author), avatarUrl: photo(c.author) },
+    }]));
+    return posts.map((p) => ({ ...this._mapPost(p, userId), answer: byId.get(p.acceptedCommentId) || null }));
+  }
+
+  /** Solved questions where the accepted reply says `like`, so a search finds the answer too. */
+  async _answersMatching(scopeType, scopeId, like) {
+    const rows = await models.CommunityComment.findAll({
+      where: { deletedAt: null, body: { [Op.iLike]: like } },
+      attributes: ['id'],
+      include: [{
+        model: models.CommunityPost, as: 'post', attributes: [], required: true,
+        where: { scopeType, scopeId: scopeId || null, resolved: true, deletedAt: null },
+      }],
+    });
+    return rows.map((r) => r.id);
   }
 
   // ── spaces ────────────────────────────────────────────────────────────
@@ -331,10 +372,11 @@ class CommunityService {
    *
    * @param {string} [options.before] ISO timestamp cursor — return posts older than this
    * @param {number} [options.limit=80] capped at 80
+   * @param {boolean} [options.resolved] only questions with an accepted answer
    */
   async feed(user, {
     scopeType = 'global', scopeId = null, type = null, tag = null, q = null,
-    before = null, limit = 80,
+    before = null, limit = 80, resolved = false,
   } = {}) {
     const ctx = await this._requireAccess(user, scopeType, scopeId);
     const safeLimit = Math.min(Math.max(parseInt(limit, 10) || 80, 1), 80);
@@ -342,10 +384,12 @@ class CommunityService {
 
     const where = { scopeType, scopeId: scopeId || null, deletedAt: null };
     if (type && POST_TYPES.includes(type)) where.type = type;
+    if (resolved) Object.assign(where, { type: 'question', resolved: true });
     if (tag) where.tags = { [Op.contains]: [tag] };
     if (q && q.trim()) {
       const like = `%${q.trim()}%`;
       where[Op.or] = [{ title: { [Op.iLike]: like } }, { body: { [Op.iLike]: like } }];
+      if (resolved) where[Op.or].push({ acceptedCommentId: { [Op.in]: await this._answersMatching(scopeType, scopeId, like) } });
     }
     if (before) {
       const cursor = new Date(before);
@@ -367,7 +411,7 @@ class CommunityService {
       ? new Date(posts[posts.length - 1].createdAt).toISOString()
       : null;
 
-    const mapped = posts.map((p) => this._mapPost(p, user.id));
+    const mapped = await this._present(posts, user.id);
     // Pinned first, then newest — within the page. The DB order stays purely
     // chronological because that is what the cursor walks; sorting pinned to the
     // top in SQL would make `created_at < cursor` skip older pinned posts.
@@ -396,12 +440,30 @@ class CommunityService {
     };
   }
 
+  /** A step names a clan's work, so it can only be named in that clan, by somebody who was given it there. */
+  async _assertOwnStep(user, scopeType, scopeId, roadmapTaskId) {
+    const seats = scopeType === 'clan' ? await listMenteeClans(user.id) : [];
+    const given = scopeType === 'clan' && await models.AssignedTask.count({
+      where: clanScopedWhere({ menteeId: user.id, roadmapTaskId }, scopeId, seats.length),
+    });
+    if (!given) throw new ValidationError('That step is not on your roadmap in this clan');
+  }
+
   // ── posts ────────────────────────────────────────────────────────────────
   async createPost(user, data) {
-    const { type, scopeType, scopeId, title, body, toId, tags, linkUrl, attachments, mentionedUserIds } = data;
+    const { type, scopeType, scopeId, title, body, toId, tags, linkUrl, attachments, mentionedUserIds, forWeek, roadmapTaskId } = data;
     if (!body || !body.trim()) throw new ValidationError('Say something');
-    const resolvedType = POST_TYPES.includes(type) ? type : 'discussion';
-    await this._requireWritableAccess(user, scopeType, scopeId || null);
+    const resolvedType = !forWeek && POST_TYPES.includes(type) ? type : 'discussion';
+    const ctx = await this._requireWritableAccess(user, scopeType, scopeId || null);
+    if (forWeek && !ctx.isModerator) throw new AuthorizationError('Only a mentor can set the question for the week');
+    const stepId = resolvedType === 'question' && roadmapTaskId ? roadmapTaskId : null;
+    if (stepId) await this._assertOwnStep(user, scopeType, scopeId, stepId);
+    // One question a week: a new one takes the place of the last.
+    if (forWeek) {
+      await models.CommunityPost.update({ promptUntil: null }, {
+        where: { scopeType, scopeId: scopeId || null, promptUntil: { [Op.ne]: null } },
+      });
+    }
 
     const mentions = await this._sanitizeMentions(scopeType, scopeId, mentionedUserIds);
 
@@ -416,7 +478,9 @@ class CommunityService {
       tags: Array.isArray(tags) ? tags.slice(0, 8).map((t) => String(t).slice(0, 40)) : [],
       linkUrl: linkUrl ? String(linkUrl).slice(0, 2000) : null,
       attachments: Array.isArray(attachments) ? attachments.slice(0, 10) : [],
-      mentionedUserIds: mentions
+      mentionedUserIds: mentions,
+      roadmapTaskId: stepId,
+      promptUntil: forWeek ? new Date(Date.now() + PROMPT_DAYS * 24 * 60 * 60 * 1000) : null
     });
 
     // Kudos → recognise the recipient (points + notification).
@@ -468,7 +532,7 @@ class CommunityService {
     const { post, ctx } = await this._loadPostWithAccess(user, postId);
     if (ctx.readOnly) throw new ClanFrozenError();
     if (!ctx.isModerator) throw new AuthorizationError('Only space moderators can pin posts');
-    await post.update(pinned ? { pinnedAt: new Date(), pinnedBy: user.id } : { pinnedAt: null, pinnedBy: null });
+    await post.update(pinned ? { pinnedAt: new Date(), pinnedBy: user.id } : { pinnedAt: null, pinnedBy: null, promptUntil: null });
     return { pinned: Boolean(pinned) };
   }
 
@@ -487,8 +551,15 @@ class CommunityService {
     const { ctx } = await this._loadPostWithAccess(user, postId);
     const post = await models.CommunityPost.findOne({ where: { id: postId, deletedAt: null }, include: postInclude() });
     if (!post) throw new NotFoundError('Post not found');
-    const { _toId, _authorId, ...rest } = this._mapPost(post, user.id);
+    const { _toId, _authorId, ...rest } = (await this._present([post], user.id))[0];
     return { ...rest, space: { type: ctx.type, id: ctx.id ?? post.scopeId ?? null, name: ctx.name } };
+  }
+
+  /** Posts by id, as the feed shows them. The caller has already checked the space. */
+  async postsByIds(user, ids) {
+    if (!ids.length) return new Map();
+    const posts = await models.CommunityPost.findAll({ where: { id: { [Op.in]: ids }, deletedAt: null }, include: postInclude() });
+    return new Map((await this._present(posts, user.id)).map(({ _toId, _authorId, ...rest }) => [rest.id, rest]));
   }
 
   // ── comments / threads ────────────────────────────────────────────────

@@ -1,6 +1,7 @@
 const { catchAsync } = require('../middlewares/errorHandler');
 const { successResponse } = require('../utils/responses');
 const communityService = require('../services/communityService');
+const communityPulseService = require('../services/communityPulseService');
 const { uploadToCloudinary } = require('../utils/cloudinaryUpload');
 const { originalName, rawFilenameOverride } = require('../utils/uploadName');
 
@@ -52,9 +53,29 @@ const leaderboard = catchAsync(async (req, res) => {
   res.status(200).json(successResponse('Leaderboard retrieved', data));
 });
 
+const pulse = catchAsync(async (req, res) => {
+  const data = await communityPulseService.pulse(req.user, req.query.scopeType || 'global', req.query.scopeId || null);
+  res.status(200).json(successResponse('Community pulse retrieved', data));
+});
+
+const steps = catchAsync(async (req, res) => {
+  const data = await communityPulseService.steps(req.user, req.query.scopeType || 'global', req.query.scopeId || null);
+  res.status(200).json(successResponse('Steps retrieved', { steps: data }));
+});
+
+const helpers = catchAsync(async (req, res) => {
+  const data = await communityPulseService.suggestHelpers(req.user, req.params.id);
+  res.status(200).json(successResponse('Helpers retrieved', { helpers: data }));
+});
+
+const askHelper = catchAsync(async (req, res) => {
+  const helper = await communityPulseService.askHelper(req.user, req.params.id, req.body.userId);
+  res.status(200).json(successResponse('Asked for help', { helper }));
+});
+
 // ── feed ────────────────────────────────────────────────────────────────
 const feed = catchAsync(async (req, res) => {
-  const { scopeType, scopeId, type, tag, q, before, limit } = req.query;
+  const { scopeType, scopeId, type, tag, q, before, limit, resolved } = req.query;
   const data = await communityService.feed(req.user, {
     scopeType: scopeType || 'global',
     scopeId: scopeId || null,
@@ -62,6 +83,7 @@ const feed = catchAsync(async (req, res) => {
     tag: tag || null,
     q: q || null,
     before: before || null,
+    resolved: resolved === 'true',
     limit
   });
   res.status(200).json(successResponse('Community feed retrieved', data));
@@ -141,7 +163,7 @@ const resolveReport = catchAsync(async (req, res) => {
 });
 
 module.exports = {
-  listSpaces, members, people, leaderboard, feed, uploadAttachments,
+  listSpaces, members, people, leaderboard, pulse, steps, helpers, askHelper, feed, uploadAttachments,
   getPost, createPost, updatePost, deletePost, pinPost, react,
   listComments, addComment, updateComment, deleteComment, acceptAnswer,
   report, listReports, resolveReport

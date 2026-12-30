@@ -407,8 +407,7 @@ class PublicIntakeService {
         status: application.status,
         // Everything they filled in, so the status page can show "your information".
         responses: application.responses || {},
-        // The reason shown on a decision (e.g. why they were rejected).
-        decisionReason: application.decisionReason || null,
+        // `decisionReason` is deliberately absent: it is the team's own note.
         assessmentSubmittedAt: application.assessmentSubmittedAt,
         createdAt: application.createdAt
       },

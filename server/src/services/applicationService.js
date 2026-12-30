@@ -269,7 +269,7 @@ class ApplicationService {
     if (data.status !== undefined) patch.status = data.status;
     if (data.assessmentScore !== undefined) patch.assessmentScore = data.assessmentScore;
     if (data.reviewerNotes !== undefined) patch.reviewerNotes = data.reviewerNotes;
-    // The applicant-facing decision reason (editable after a decision).
+    // The team's private decision reason (editable after a decision).
     if (data.decisionReason !== undefined) patch.decisionReason = data.decisionReason;
     if (Object.keys(patch).length) {
       patch.reviewedBy = reviewerId;
@@ -496,7 +496,7 @@ class ApplicationService {
       if (app.status === 'accepted') { skipped.push({ id, email: app.email, reason: 'already accepted' }); continue; }
       if (app.status === 'withdrawn' || app.status === 'removed') { skipped.push({ id, email: app.email, reason: app.status }); continue; }
       try {
-        await this.rejectApplication(id, { reason }, reviewerId); // sets rejected + emails the reason
+        await this.rejectApplication(id, { reason }, reviewerId); // sets rejected + emails the decision
         rejected.push({ id, email: app.email });
       } catch (e) {
         skipped.push({ id, email: app.email, reason: e.message || 'could not reject' });
@@ -516,11 +516,11 @@ class ApplicationService {
       status: 'rejected',
       decidedAt: new Date(),
       reviewedBy: reviewerId,
-      // Shown to the applicant on their status page.
+      // For the team only: never on the applicant's status page or in their email.
       decisionReason: finalReason
     });
 
-    // Email the applicant the decision (+ reason). Only on the FIRST rejection —
+    // Email the applicant the decision, never the reason. Only on the FIRST rejection —
     // editing the reason later shouldn't re-email. Best-effort; never fail the action.
     if (!wasDecided) {
       try {
@@ -530,9 +530,9 @@ class ApplicationService {
         await require('./notificationOrchestrator').sendApplicationRejectedEmail({
           email: app.email,
           firstName: app.firstName,
-          reason: finalReason,
           programName: cohort?.program?.name || null,
           applicationId: app.id,
+          decidedAt: app.decidedAt,
         });
       } catch (e) { console.error('[intake] rejection email failed (non-fatal):', e.message); }
     }

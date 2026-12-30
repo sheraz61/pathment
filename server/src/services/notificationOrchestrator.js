@@ -508,34 +508,29 @@ class NotificationOrchestrator {
   }
 
   /**
-   * Applicant rejected — a courteous decision email with the reviewer's reason
-   * (if any). Plain + transactional so it lands in Primary, not Promotions.
+   * Applicant rejected: a courteous decision email. The reviewer's reason is
+   * the team's own note, so it is never included. Plain + transactional so it lands in Primary, not Promotions.
    */
-  async sendApplicationRejectedEmail({ email, firstName, reason, programName, applicationId }) {
+  async sendApplicationRejectedEmail({ email, firstName, programName, applicationId, decidedAt }) {
     const name = firstName ? firstName.trim() : 'there';
     const prog = programName ? ` for ${programName}` : '';
-    const reasonText = reason ? `\n\nFeedback from the review team:\n${reason}\n` : '\n';
-    const reasonHtml = reason
-      ? `<p style="margin:0 0 14px;color:#475569;"><strong>Feedback from the review team:</strong><br>${escHtml(reason).replace(/\n/g, '<br>')}</p>`
-      : '';
     const text =
       `Hi ${name},\n\n` +
-      `Thank you for applying${prog}. After careful review, we're unable to offer you a place in this cohort.` +
-      reasonText +
-      `\nWe truly appreciate the effort you put in, and we'd welcome an application from you for a future cohort.\n\n` +
+      `Thank you for applying${prog}. After careful review, we're unable to offer you a place in this cohort.\n\n` +
+      `We truly appreciate the effort you put in, and we'd welcome an application from you for a future cohort.\n\n` +
       `- The Pathment team`;
     return emailService.enqueue({
       to: email,
       emailType: 'application_rejected',
       priority: 3,
-      idempotencyKey: `reject:${email.toLowerCase()}:${applicationId || reason || 'decided'}`,
+      // Per decision, so someone put back under review and rejected again still hears.
+      idempotencyKey: `reject:${email.toLowerCase()}:${applicationId || 'decided'}${decidedAt ? `:${new Date(decidedAt).getTime()}` : ''}`,
       subject: `Your Pathment application${prog}`,
       text,
       html: `
         <div style="font-family: -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color: #1e293b; font-size: 15px; line-height: 1.6; max-width: 520px; margin: 0 auto; padding: 8px 4px;">
           <p style="margin: 0 0 14px;">Hi ${escHtml(name)},</p>
           <p style="margin: 0 0 14px;">Thank you for applying${escHtml(prog)}. After careful review, we're unable to offer you a place in this cohort.</p>
-          ${reasonHtml}
           <p style="margin: 0 0 14px; color:#475569;">We truly appreciate the effort you put in, and we'd welcome an application from you for a future cohort.</p>
           <p style="margin: 18px 0 0; color: #475569;">- The Pathment team</p>
         </div>

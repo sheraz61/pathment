@@ -350,9 +350,9 @@ export function IntakeScoreToolbar({
               <XCircle className="w-5 h-5" /><h3 className="font-semibold text-slate-900">Reject {selectedIds.length} applicant{selectedIds.length === 1 ? '' : 's'}?</h3>
             </div>
             <p className="mt-3 text-sm text-slate-600">
-              This marks each selected applicant <strong>rejected</strong> and <strong>emails them the decision + reason below</strong>. Already-decided or withdrawn applicants are skipped.
+              This marks each selected applicant <strong>rejected</strong> and <strong>emails them the decision</strong>. The reason below is not sent. Already-decided or withdrawn applicants are skipped.
             </p>
-            <label className="block mt-4 text-xs font-medium text-slate-600 mb-1">Reason <span className="font-normal text-slate-400">(shared, shown to every rejected applicant)</span></label>
+            <label className="block mt-4 text-xs font-medium text-slate-600 mb-1">Reason <span className="font-normal text-slate-400">(saved for each of them, only your team sees this)</span></label>
             <textarea value={rejectReason} onChange={(e) => setRejectReason(e.target.value)} rows={3}
               placeholder="e.g. The required assessment wasn't submitted before the deadline for this cohort."
               className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm resize-none focus:outline-none focus:ring-2 focus:ring-rose-500" />

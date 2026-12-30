@@ -110,6 +110,25 @@ export interface ApplicationRemoval {
   } | null;
 }
 
+export type ExportFormat = 'xlsx' | 'csv';
+export interface ApplicantExportChoice { ids: string[]; columns: string[]; format: ExportFormat }
+/** What can be exported for these people, and the first rows of what was chosen. */
+export interface ApplicantExportPreview {
+  people: number;
+  groups: { key: string; label: string; available: boolean; sensitive: boolean; columns: { key: string; label: string }[] }[];
+  sheets: { name: string; total: number; columns: { key: string; header: string; type?: 'percent' }[]; rows: (string | number)[][] }[];
+}
+
+/** Save a downloaded file under a name. */
+function saveBlob(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = filename;
+  document.body.appendChild(a); a.click();
+  a.remove(); URL.revokeObjectURL(url);
+}
+const fileSafe = (name: string, fallback: string) => (name || '').replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '').toLowerCase() || fallback;
+
 export const applicationApi = {
   list: (cohortId: string, status?: string) =>
     apiClient.get(`/intake/cohorts/${cohortId}/applications`, { params: { status } }),
@@ -219,13 +238,14 @@ export const applicationApi = {
       { responseType: 'blob', timeout: 120000 },
     );
     const blob = data instanceof Blob ? data : new Blob([data as BlobPart], { type: 'text/csv;charset=utf-8' });
-    const safe = (cohortName || 'cohort').replace(/[^a-z0-9]+/gi, '-').toLowerCase();
-    const stamp = new Date().toISOString().slice(0, 10);
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url; a.download = `applications-${safe}-${stamp}.csv`;
-    document.body.appendChild(a); a.click();
-    a.remove(); URL.revokeObjectURL(url);
+    saveBlob(blob, `applications-${fileSafe(cohortName, 'cohort')}-${new Date().toISOString().slice(0, 10)}.csv`);
+  },
+  // ── Applicants export: chosen people and columns ─────────────────────────
+  previewApplicantExport: (cohortId: string, choice: ApplicantExportChoice) =>
+    apiClient.post(`/intake/cohorts/${cohortId}/applicant-export/preview`, choice, { timeout: 60000 }) as Promise<{ data: ApplicantExportPreview }>,
+  downloadApplicantExport: async (cohortId: string, cohortName: string, choice: ApplicantExportChoice) => {
+    const data = await apiClient.post<Blob>(`/intake/cohorts/${cohortId}/applicant-export`, choice, { responseType: 'blob', timeout: 120000 });
+    saveBlob(data instanceof Blob ? data : new Blob([data as BlobPart]), `applicants-${fileSafe(cohortName, 'intake')}-${new Date().toISOString().slice(0, 10)}.${choice.format}`);
   },
   /** Preview an edited sheet (diff, no writes). */
   previewScoreImport: (cohortId: string, csv: string) =>

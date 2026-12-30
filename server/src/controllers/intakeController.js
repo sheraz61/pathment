@@ -5,6 +5,7 @@ const applicationService = require('../services/applicationService');
 const assessmentService = require('../services/assessmentService');
 const submissionReviewService = require('../services/submissionReviewService');
 const intakeExportService = require('../services/intakeExportService');
+const applicantExportService = require('../services/applicantExportService');
 const levelRecommendationService = require('../services/levelRecommendationService');
 const { models } = require('../db');
 const { NotFoundError } = require('../utils/errors/errorTypes');
@@ -312,6 +313,19 @@ const exportApplicationsCsv = catchAsync(async (req, res) => {
   res.status(200).send(csv);
 });
 
+// The applicants export: chosen people and columns, as Excel or CSV.
+const previewApplicantExport = catchAsync(async (req, res) => {
+  const preview = await applicantExportService.preview(req.params.id, req.body);
+  res.status(200).json(successResponse('Export preview', preview));
+});
+
+const downloadApplicantExport = catchAsync(async (req, res) => {
+  const { filename, type, body } = await applicantExportService.file(req.params.id, req.body);
+  res.setHeader('Content-Type', type);
+  res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+  res.status(200).send(body);
+});
+
 const previewScoreImport = catchAsync(async (req, res) => {
   const rows = parseImportBody(req.body);
   const preview = await intakeExportService.previewImport(req.params.id, rows);
@@ -481,6 +495,8 @@ module.exports = {
   aiGradeSubmission,
   applyAiScores,
   exportApplicationsCsv,
+  previewApplicantExport,
+  downloadApplicantExport,
   previewScoreImport,
   applyScoreImport
 };

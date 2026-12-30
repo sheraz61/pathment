@@ -18,7 +18,6 @@ interface StatusData {
     id: string; email: string; firstName?: string; lastName?: string; phone?: string;
     level?: string | null; status: string;
     responses?: Record<string, unknown>;
-    decisionReason?: string | null;
     assessmentSubmittedAt?: string; createdAt: string;
   };
   program: { id: string; name: string; pictureUrl?: string | null } | null;
@@ -353,12 +352,6 @@ export default function ApplicationStatusPage() {
               : application.status === 'rejected' ? 'Thanks for applying. This time it wasn’t a match, and we wish you the best.'
               : <>We review applications{deadline ? <> after they close on <span className="font-medium">{fmt(deadline)}</span></> : ' once they close'}. You&apos;ll hear from us by email, so keep this link to check back any time.</>}
           </p>
-          {application.status === 'rejected' && application.decisionReason && (
-            <div className="mt-3 rounded-lg border border-slate-200 bg-card p-3">
-              <p className="text-xs font-medium text-slate-500">A note from the team</p>
-              <p className="mt-0.5 text-sm text-slate-700 whitespace-pre-wrap">{application.decisionReason}</p>
-            </div>
-          )}
         </div>
       )}
 

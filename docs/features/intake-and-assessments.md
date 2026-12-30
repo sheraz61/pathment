@@ -148,6 +148,11 @@ interruptions totalled — opens, resumes, time away, time offline, time out of 
 which is what tells a power cut apart from a second browser. The raw log never leaves the
 server.
 
+**A rejection reason is the team's own note.** `decisionReason` is stored and shown to
+reviewers, and is never in the applicant's status payload (`getApplicationStatus`) or the
+rejection email. That email is keyed per decision, so somebody moved back to review and
+rejected again is told again.
+
 Leaving never ends the attempt. The applicant is warned each time they come back, with how
 long they were away, and the reviewer sees how many times they left, the total and longest
 time away, and each leave in the timeline. `startAssessment` returns the count from the stored

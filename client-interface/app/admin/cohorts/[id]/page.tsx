@@ -445,7 +445,7 @@ function ApplicationDrawer({
         <div className="w-full">
           {rejecting ? (
             <div className="space-y-2">
-              <label className="block text-sm font-medium text-slate-700">Reason for rejection <span className="text-slate-400 font-normal">(shown to the applicant)</span></label>
+              <label className="block text-sm font-medium text-slate-700">Reason for rejection <span className="text-slate-400 font-normal">(only your team sees this)</span></label>
               <textarea value={rejectReason} onChange={(e) => setRejectReason(e.target.value)} rows={3} placeholder="e.g. A strong application, but we filled every spot at this level for this round." className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm resize-none focus:outline-none focus:ring-2 focus:ring-rose-500" />
               <div className="flex justify-end gap-2">
                 <button onClick={() => setRejecting(false)} disabled={busy} className="px-4 py-2 text-sm border border-slate-200 text-slate-600 rounded-lg hover:bg-slate-50">Cancel</button>
@@ -573,11 +573,11 @@ function ApplicationDrawer({
             </div>
           )}
 
-          {/* Rejection reason — editable after a decision; shown to the applicant. */}
+          {/* Rejection reason — editable after a decision; only the team sees it. */}
           {app.status === 'rejected' && (
             <div className="rounded-xl border border-rose-200 bg-rose-50/60 dark:bg-rose-500/10 p-4">
-              <label className="block text-sm font-medium text-slate-700 mb-1">Rejection reason <span className="text-slate-400 font-normal">(shown to the applicant)</span></label>
-              <textarea value={decReason} onChange={(e) => setDecReason(e.target.value)} rows={3} placeholder="Add or edit the note the applicant sees." className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm resize-none focus:outline-none focus:ring-2 focus:ring-rose-500 bg-card" />
+              <label className="block text-sm font-medium text-slate-700 mb-1">Rejection reason <span className="text-slate-400 font-normal">(only your team sees this)</span></label>
+              <textarea value={decReason} onChange={(e) => setDecReason(e.target.value)} rows={3} placeholder="Add or edit your team's note." className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm resize-none focus:outline-none focus:ring-2 focus:ring-rose-500 bg-card" />
               <div className="mt-2 flex justify-end">
                 <button onClick={() => run(() => onUpdate(app.id, { decisionReason: decReason.trim() }))} disabled={busy} className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm bg-rose-600 hover:bg-rose-700 text-white rounded-lg disabled:opacity-50">{busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}Save reason</button>
               </div>

@@ -1465,6 +1465,10 @@ export default function CohortReviewPage({ params }: { params: Promise<{ id: str
   const pageCount = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const visible = useMemo(() => filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE), [filtered, page]);
   const filteredIds = useMemo(() => filtered.map((a) => a.id), [filtered]);
+  const exportPeople = useMemo(() => applications.map((a) => {
+    const step = STAGE_META[a.stage || 'added'] ? a.stage || 'added' : 'added';
+    return { id: a.id, step, stepLabel: STAGE_META[step].label, submitted: hasSubmitted(a), scored: a.assessmentScore != null, pass: passOf(a) };
+  }), [applications, passThreshold]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── "Select" menu: bulk-select without clicking each row ──────────────────
   const [selMenuOpen, setSelMenuOpen] = useState(false);
@@ -1914,7 +1918,7 @@ export default function CohortReviewPage({ params }: { params: Promise<{ id: str
             attached to — one road in, which is what stopped unreviewed people
             appearing in rounds with work.
           */}
-          <IntakeScoreToolbar cohortId={id} cohortName={cohort?.name || 'cohort'} levels={Array.isArray(cohort?.levels) ? cohort.levels : []} selectedIds={[...selected]} visibleIds={filteredIds} onDone={() => { setSelected(new Set()); refetch(); }} />
+          <IntakeScoreToolbar cohortId={id} cohortName={cohort?.name || 'cohort'} levels={Array.isArray(cohort?.levels) ? cohort.levels : []} selectedIds={[...selected]} visibleIds={filteredIds} everyone={exportPeople} onDone={() => { setSelected(new Set()); refetch(); }} />
           <button
             onClick={() => refetch()}
             disabled={loading}

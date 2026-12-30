@@ -8,6 +8,8 @@ import { applicationApi } from '@/lib/services/intake-api';
 import { AssignToClansDrawer } from '@/components/admin/AssignToClansDrawer';
 import { AiScoringPreflight } from '@/components/admin/AiScoringPreflight';
 import { BulkApproveLevels } from '@/components/admin/BulkApproveLevels';
+import { ExportApplicantsDialog } from '@/components/admin/ExportApplicantsDialog';
+import type { ExportPerson } from '@/lib/assessments/applicant-export';
 
 interface InviteResult { invited: { id: string; email?: string; existingAccount?: boolean }[]; skipped: { id: string; email?: string; reason: string }[]; }
 
@@ -25,20 +27,22 @@ interface ImportPreview {
 }
 
 /**
- * Score tooling for a cohort's applications: Export to CSV, AI-score selected
+ * Score tooling for a cohort's applications: export, AI-score selected
  * applicants (batched with progress), and Import an edited sheet (preview →
  * confirm). Kept out of the big page so it stays low-risk and testable.
  */
 export function IntakeScoreToolbar({
-  cohortId, cohortName, selectedIds, visibleIds, onDone, levels = [],
+  cohortId, cohortName, selectedIds, visibleIds, everyone, onDone, levels = [],
 }: {
   cohortId: string;
   /** The intake's levels, for "Approve levels". */
   levels?: { key: string; label: string }[];
   cohortName: string;
   selectedIds: string[];
-  /** The rows currently matching the filters — what "Export CSV" writes out. */
-  visibleIds?: string[];
+  /** The rows currently matching the filters, in the page's order. */
+  visibleIds: string[];
+  /** The whole intake, for the export window. */
+  everyone: ExportPerson[];
   onDone: () => void;
 }) {
   const [exporting, setExporting] = useState(false);
@@ -81,13 +85,6 @@ export function IntakeScoreToolbar({
       toast.success(`Levels checked for ${ok}${skipped ? ` · ${skipped} skipped` : ''}`);
       onDone();
     } finally { setLevelProgress(null); }
-  };
-
-  const doExport = async () => {
-    setExporting(true);
-    try { await applicationApi.exportCsv(cohortId, cohortName, selectedIds.length ? selectedIds : visibleIds); }
-    catch { toast.error('Export failed'); }
-    finally { setExporting(false); }
   };
 
   // AI-score in small batches so a big cohort never times out; resilient + live progress.
@@ -244,9 +241,8 @@ export function IntakeScoreToolbar({
             <BadgeCheck className="w-4 h-4" /> Approve levels ({selectedIds.length})
           </button>
         )}
-        <button onClick={doExport} disabled={exporting} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-2 text-sm font-medium text-slate-700 hover:border-brand-300 hover:text-brand-700 disabled:opacity-60">
-          {exporting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
-          Export CSV{selectedIds.length ? ` (${selectedIds.length})` : visibleIds && visibleIds.length ? ` (${visibleIds.length})` : ''}
+        <button onClick={() => setExporting(true)} disabled={!everyone.length} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-2 text-sm font-medium text-slate-700 hover:border-brand-300 hover:text-brand-700 disabled:opacity-60">
+          <Download className="w-4 h-4" /> Export{selectedIds.length || visibleIds.length ? ` (${selectedIds.length || visibleIds.length})` : ''}
         </button>
         <button onClick={() => fileRef.current?.click()} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-2 text-sm font-medium text-slate-700 hover:border-brand-300 hover:text-brand-700">
           <Upload className="w-4 h-4" /> Import scores
@@ -290,6 +286,18 @@ export function IntakeScoreToolbar({
           </button>
         )}
       </div>
+
+      {exporting && (
+        <ExportApplicantsDialog
+          cohortId={cohortId}
+          cohortName={cohortName}
+          everyone={everyone}
+          visibleIds={visibleIds}
+          selectedIds={selectedIds}
+          onScoresSheet={(ids) => applicationApi.exportCsv(cohortId, cohortName, ids)}
+          onClose={() => setExporting(false)}
+        />
+      )}
 
       {assignOpen && (
         <AssignToClansDrawer

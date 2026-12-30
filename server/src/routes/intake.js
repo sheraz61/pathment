@@ -3,6 +3,8 @@ const router = express.Router();
 const intakeController = require('../controllers/intakeController');
 const { authenticate } = require('../middlewares/auth');
 const { requirePermission, requirePermissionMinScope } = require('../middlewares/authz');
+const { validateBody, validateParams } = require('../middlewares/validate');
+const intakeSchemas = require('../validations/intakeValidation');
 const { PERMISSIONS } = require('../config/permissions');
 
 // Intake (cohorts, applications, links) requires intake.manage; super_admin,
@@ -74,6 +76,9 @@ router.post('/applications/:id/confirm-level', ...adminOnly, intakeController.co
 router.post('/cohorts/:id/ai-grade', ...adminOnly, intakeController.aiGradeApplications);
 router.get('/cohorts/:id/applications/export', ...adminOnly, intakeController.exportApplicationsCsv);
 router.post('/cohorts/:id/applications/export', ...adminOnly, intakeController.exportApplicationsCsv);
+// Applicants export: what can be chosen with the first rows, then the file.
+router.post('/cohorts/:id/applicant-export/preview', ...adminOnly, validateParams(intakeSchemas.cohortId), validateBody(intakeSchemas.exportPreview), intakeController.previewApplicantExport);
+router.post('/cohorts/:id/applicant-export', ...adminOnly, validateParams(intakeSchemas.cohortId), validateBody(intakeSchemas.exportFile), intakeController.downloadApplicantExport);
 router.post('/cohorts/:id/scores/import/preview', ...adminOnly, intakeController.previewScoreImport);
 router.post('/cohorts/:id/scores/import/apply', ...adminOnly, intakeController.applyScoreImport);
 router.post('/cohorts/:id/applications/bulk-accept', ...adminOnly, intakeController.bulkAcceptApplications);

@@ -51,6 +51,12 @@ placement. See migration 031/043.
   gave, and refuse while an answer has no mark from either (it used to count as 0). The AI answers in
   points out of each question's worth, never a percentage; recordings with no transcript are transcribed
   first. Loading the screen also closes attempts whose clock ran out and that nobody came back to.
+- **Export** (`ExportApplicantsDialog`, `applicantExportService`; `POST /cohorts/:id/applicant-export/preview`
+  and `/applicant-export`): the admin picks the people (the page's filters, the ticked rows or everyone) and
+  the columns, sees the first rows, and downloads Excel (`utils/xlsx`, no dependency) or CSV. Columns follow
+  the intake's own form and assessment; a missing score says why ("Not submitted", "Not reviewed yet").
+  In Excel each answer has its own row on an Answers sheet. The camera and screen check is never ticked by
+  default. The CSV that brings edited scores back in is separate (`intakeExportService`, "Scores sheet for import").
 - **What was said in a recording** is written from the recording a minute or two after submission
   (`recordingTranscriptService`, run by `recordingTranscriptWorker`), because the browser's live captions
   drop and mishear words. It replaces `answers[q].transcript`, keeps the captions in `liveCaptions`, and

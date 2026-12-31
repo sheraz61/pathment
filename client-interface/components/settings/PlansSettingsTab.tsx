@@ -170,7 +170,11 @@ export function PlansSettingsTab() {
       {subscription.requestedPlan && <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">Plan change requested: <strong>{subscription.requestedPlan.name}</strong>. Not active yet. Pathment will arrange an invoice; your current plan and limits stay in effect until an operator confirms and activates the change.</div>}
       {error && <div role="status"><p>Could not load available plans.</p><button onClick={() => { setError(false); setLoading(true); setAttempt(n => n + 1); }} className="text-brand-700 underline">Try again</button></div>}
       {!error && plans.length === 0 && <p role="status">No plans are currently published.</p>}
-      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+      {/* Columns follow the settings panel (container queries), not the screen, and the
+          number of cards: three published plans share one row, a fourth (a retired
+          current plan) goes two by two. A fixed four left an empty column. */}
+      <div className="@container">
+      <div className={`grid gap-4 ${cards.length >= 4 ? '@xl:grid-cols-2 @5xl:grid-cols-4' : cards.length === 3 ? '@3xl:grid-cols-3' : '@xl:grid-cols-2'}`}>
         {cards.map((plan) => { const active = plan.id === subscription.plan.id; const pending = plan.id === subscription.requestedPlan?.id; return (
           <article key={plan.id} className={`rounded-2xl border p-5 ${active ? 'border-brand-400 ring-2 ring-brand-500/15' : 'border-border'}`}>
             <div className="flex items-center justify-between"><h3 className="font-semibold">{plan.name}</h3>{active && <span className="rounded-full bg-brand-50 px-2.5 py-1 text-xs font-semibold text-brand-700">Current</span>}</div>
@@ -199,9 +203,10 @@ export function PlansSettingsTab() {
               </p>
             )}
             <ul className="mt-5 space-y-2 text-sm">{Object.entries(plan.features).filter(([, enabled]) => enabled).map(([key]) => <li key={key} className="flex items-center gap-2"><Check className="h-4 w-4 text-emerald-600" />{LABELS[key] || key}</li>)}</ul>
-            {!active && canManage && <button onClick={() => request(plan)} disabled={requesting !== null || pending} className="mt-6 inline-flex w-full items-center justify-center gap-2 rounded-xl border border-brand-300 px-4 py-2.5 text-sm font-medium text-brand-700 hover:bg-brand-50 disabled:opacity-50">{requesting === plan.key ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}{pending ? 'Requested, awaiting activation' : `Request ${plan.name}`}</button>}
+            {!active && canManage && <button onClick={() => request(plan)} disabled={requesting !== null || pending} className="mt-6 inline-flex w-full items-center justify-center gap-2 rounded-xl border border-brand-300 px-4 py-2.5 text-sm font-medium text-brand-700 hover:bg-brand-50 dark:hover:bg-brand-500/10 disabled:opacity-50">{requesting === plan.key ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}{pending ? 'Requested, awaiting activation' : `Request ${plan.name}`}</button>}
           </article>
         ); })}
+      </div>
       </div>
       <AbsenceExtraCard />
     </div>
